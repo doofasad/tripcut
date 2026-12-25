@@ -76,7 +76,31 @@ val TRIP_STYLES = listOf(
 data class PickedMedia(
     val uri: Uri,
     val name: String,
-    val isVideo: Boolean
+    val isVideo: Boolean,
+    val durationMs: Long = 2400L,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = 2400L,
+    val speed: Float = 1.0f
+)
+
+enum class OverlayPos(val label: String, val yNorm: Float) {
+    NONE("Off", 0f),
+    TOP("Top", 0.72f),
+    CENTER("Center", 0f),
+    BOTTOM("Bottom", -0.72f)
+}
+
+data class EditorConfig(
+    val style: EditingStyle,
+    val tripTitle: String,
+    val overlayPos: OverlayPos = OverlayPos.BOTTOM,
+    val contrastAdjust: Float = 0f,
+    val saturationAdjust: Float = 0f,
+    val muteOriginalAudio: Boolean = false,
+    val musicUri: Uri? = null,
+    val musicName: String? = null,
+    val smartCrop: Boolean = true,
+    val highQuality: Boolean = true
 )
 
 data class ExportedVideo(
