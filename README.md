@@ -74,3 +74,17 @@ tripcut/
 ```bash
 pytest -v
 ```
+
+## Auto reels (new, on branch `feat/auto-reel-editor`)
+
+`autoedit/` is a second entry point: hand it a folder of talking clips and it
+returns a set of finished 1080x1920 reels, cut on speech, captioned, scored and
+self-checked. It does not touch the web studio above.
+
+```bash
+pip install faster-whisper
+python -m autoedit.cli --input ./raw --out ./reels --reels 3
+```
+
+See [autoedit/README.md](autoedit/README.md) for what it cuts and what it does
+not do yet.

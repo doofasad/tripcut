@@ -1,0 +1,225 @@
+"""FFmpeg rendering for the auto editor: normalize, cut, caption, mix, finish.
+
+Everything here is ffmpeg + Pillow + libass. No proprietary tools, no keys.
+"""
+from __future__ import annotations
+
+import math
+import shutil
+import subprocess
+from pathlib import Path
+from typing import List, Optional, Sequence
+
+from PIL import Image, ImageDraw
+
+from .edl import Cue
+
+W, H, FPS = 1080, 1920, 30
+ACCENT_HEX = "#e5a93c"
+ACCENT_ASS = "&H3CA9E5&"      # ASS is BGR
+WHITE_ASS = "&H00FFFFFF&"
+CAPTION_FONT = "Noto Sans"
+
+
+def _run(cmd: List[str], timeout: int = 900) -> None:
+    res = subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *cmd],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed: {res.stderr.strip()[:800]}")
+
+
+def _dur(path: Path) -> float:
+    res = subprocess.run(
+        ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+        capture_output=True, text=True, timeout=30,
+    )
+    try:
+        return round(float(res.stdout.strip()), 3)
+    except ValueError:
+        return 0.0
+
+
+def _video_filter(w: int, h: int) -> str:
+    # Fill the frame, then crop: never letterbox, never stretch.
+    return (
+        f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+        f"crop={w}:{h},fps={FPS},setsar=1,format=yuv420p"
+    )
+
+
+def normalize_video(src: Path, start: float, end: float, out: Path,
+                    has_audio: bool, w: int = W, h: int = H) -> float:
+    """Cut one keep-segment out of a source clip as a frame-identical 9:16 piece."""
+    dur = max(0.2, end - start)
+    fade_out = max(0.0, dur - 0.04)
+    args = ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(src)]
+    if has_audio:
+        args += ["-map", "0:v:0", "-map", "0:a:0"]
+        af = (f"aresample=48000,aformat=channel_layouts=stereo,"
+              f"afade=t=in:st=0:d=0.03,afade=t=out:st={fade_out:.3f}:d=0.04")
+    else:
+        args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+                 "-map", "0:v:0", "-map", "1:a:0", "-shortest"]
+        af = "anull"
+    args += ["-vf", _video_filter(w, h), "-af", af,
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+             str(out)]
+    _run(args)
+    return _dur(out) or dur
+
+
+def normalize_photo(src: Path, dur: float, out: Path, w: int = W, h: int = H,
+                    zoom_in: bool = True) -> float:
+    """A still becomes a slow push-in, the way the trip film does it."""
+    frames = max(15, int(round(dur * FPS)))
+    z = "min(zoom+0.0010,1.12)" if zoom_in else "max(1.12-0.0010*on,1.0)"
+    vf = (
+        f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},"
+        f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:"
+        f"s={w}x{h}:fps={FPS},setsar=1,format=yuv420p"
+    )
+    _run(["-loop", "1", "-i", str(src), "-f", "lavfi", "-i",
+          "anullsrc=channel_layout=stereo:sample_rate=48000",
+          "-vf", vf, "-t", f"{dur:.3f}", "-map", "0:v:0", "-map", "1:a:0",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+          "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+          str(out)])
+    return _dur(out) or dur
+
+
+def concat(parts: Sequence[Path], out: Path, work: Path) -> float:
+    """Join normalized pieces. Identical codecs, so this is a stream copy."""
+    lst = work / f"{out.stem}_concat.txt"
+    lst.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts))
+    _run(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(out)])
+    return _dur(out)
+
+
+def make_scrim(out: Path, w: int = W, h: int = H) -> None:
+    """Bottom-weighted gradient scrim so captions read on any footage."""
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = img.load()
+    start = int(h * 0.50)
+    for y in range(start, h):
+        t = (y - start) / max(1, h - start)
+        a = int(178 * (t ** 1.9))
+        for x in range(0, w, 2):
+            px[x, y] = (0, 0, 0, a)
+            px[x + 1, y] = (0, 0, 0, a)
+    top = int(h * 0.26)
+    for y in range(0, top):
+        a = int(135 * (1 - y / max(1, top)) ** 1.5)
+        for x in range(0, w, 2):
+            px[x, y] = (0, 0, 0, a)
+            px[x + 1, y] = (0, 0, 0, a)
+    img.save(out, "PNG")
+
+
+def _ass_escape(text: str) -> str:
+    return text.replace("\\", "").replace("{", "(").replace("}", ")")
+
+
+def _ass_time(t: float) -> str:
+    t = max(0.0, t)
+    h = int(t // 3600)
+    m = int((t % 3600) // 60)
+    s = t % 60
+    return f"{h}:{m:02d}:{s:05.2f}"
+
+
+def build_ass(cues: Sequence[Cue], hook: str, hook_end: float, out: Path,
+              w: int = W, h: int = H) -> None:
+    """One text layer: a hook for the first two seconds, then centred captions."""
+    lines = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        f"PlayResX: {w}",
+        f"PlayResY: {h}",
+        "WrapStyle: 2",
+        "ScaledBorderAndShadow: yes",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: Caption,{CAPTION_FONT},72,{WHITE_ASS},{WHITE_ASS},&H00000000,&H64000000,"
+        "-1,0,0,0,100,100,0,0,1,4,2,2,90,90,330,1",
+        f"Style: Hook,{CAPTION_FONT},86,{WHITE_ASS},{WHITE_ASS},&H00000000,&H64000000,"
+        "-1,0,0,0,100,100,0,0,1,4,2,8,70,70,300,1",
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    if hook:
+        lines.append(
+            f"Dialogue: 0,{_ass_time(0.0)},{_ass_time(hook_end)},Hook,,0,0,0,,"
+            f"{{\\fad(120,150)}}{_ass_escape(hook)}"
+        )
+    for c in cues:
+        if c.start < hook_end:      # the hook is the text on screen for those seconds
+            continue
+        words = c.text.split()
+        if 0 <= c.emphasis < len(words):
+            words[c.emphasis] = f"{{\\c{ACCENT_ASS}}}{words[c.emphasis]}{{\\c{WHITE_ASS}}}"
+        text = _ass_escape(" ".join(words)) if "{" not in " ".join(words) else " ".join(words)
+        lines.append(
+            f"Dialogue: 0,{_ass_time(c.start)},{_ass_time(max(c.end, c.start + 0.35))},"
+            f"Caption,,0,0,0,,{text}"
+        )
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def music_bed(duration: float, out: Path, mood: str = "warm") -> None:
+    """Royalty-free pad generated on the spot, so a reel always has a bed.
+
+    Swap in a real track with --music; this exists so nothing blocks on licences.
+    """
+    dur = max(3.0, duration + 1.0)
+    if mood == "drive":
+        expr = (
+            "0.10*sin(2*PI*110.0*t)*(0.6+0.4*sin(2*PI*0.5*t))"
+            "+0.07*sin(2*PI*164.81*t)*(0.6+0.4*sin(2*PI*0.25*t))"
+            "+0.05*sin(2*PI*220.0*t)"
+        )
+    else:
+        expr = (
+            "0.10*sin(2*PI*130.81*t)*(0.7+0.3*sin(2*PI*0.2*t))"
+            "+0.07*sin(2*PI*196.0*t)*(0.7+0.3*sin(2*PI*0.15*t))"
+            "+0.05*sin(2*PI*261.63*t)"
+        )
+    _run(["-f", "lavfi", "-i", f"aevalsrc=exprs='{expr}':c=stereo:s=48000:d={dur:.2f}",
+          "-af", f"lowpass=f=2200,afade=t=in:st=0:d=1.2,afade=t=out:st={max(0.5, dur-2.0):.2f}:d=2.0",
+          "-c:a", "aac", "-b:a", "160k", str(out)])
+
+
+def finish(joined: Path, ass_path: Path, scrim: Path, music: Optional[Path], out: Path,
+           total_dur: float, w: int = W, h: int = H, crf: int = 19) -> float:
+    """Captions + scrim + ducked music bed + loudness, in a single pass."""
+    args = ["-i", str(joined), "-i", str(scrim)]
+    vf = f"[0:v]ass={ass_path.as_posix()}[vsub];[vsub][1:v]overlay=0:0[vout]"
+    if music:
+        args += ["-stream_loop", "-1", "-i", str(music)]
+        af = (
+            f"[2:a]atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,volume=0.22[m];"
+            f"[m][0:a]sidechaincompress=threshold=0.04:ratio=8:attack=15:release=350[duck];"
+            f"[0:a][duck]amix=inputs=2:duration=first:dropout_transition=0,"
+            f"loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+        )
+    else:
+        af = "[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+    _run([
+        *args,
+        "-filter_complex", f"{vf};{af}",
+        "-map", "[vout]", "-map", "[aout]",
+        "-c:v", "libx264", "-preset", "medium", "-crf", str(crf),
+        "-pix_fmt", "yuv420p", "-r", str(FPS),
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        "-movflags", "+faststart", str(out),
+    ])
+    return _dur(out) or total_dur
