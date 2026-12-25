@@ -20,10 +20,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,7 +57,13 @@ class MainActivity : ComponentActivity() {
                     onSurface = Color(0xFFF4F4F5)
                 )
             ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
                     TripCutScreen()
                 }
             }
@@ -69,7 +77,7 @@ fun TripCutScreen() {
     val scope = rememberCoroutineScope()
 
     var pickedMedia by remember { mutableStateOf<List<PickedMedia>>(emptyList()) }
-    var tripTitle by remember { mutableStateOf("My Recent Trip") }
+    var tripTitle by remember { mutableStateOf("My Trip") }
     var selectedStyle by remember { mutableStateOf(TRIP_STYLES.first()) }
     var smartCrop by remember { mutableStateOf(true) }
     var highQuality by remember { mutableStateOf(true) }
@@ -81,7 +89,7 @@ fun TripCutScreen() {
     var exportedVideos by remember { mutableStateOf<List<ExportedVideo>>(emptyList()) }
 
     fun appendPickedUris(source: String, uris: List<Uri>) {
-        DebugLogger.log("PICKER", "$source returned ${uris.size} URI(s)")
+        DebugLogger.log("PICKER", "$source -> ${uris.size} URI(s)")
         if (uris.isEmpty()) return
         val videoExts = setOf("mp4", "mov", "m4v", "mkv", "webm", "avi", "3gp")
         val mapped = uris.map { uri ->
@@ -89,7 +97,7 @@ fun TripCutScreen() {
             val name = resolveFileName(context, uri)
             val ext = name.substringAfterLast('.', "").lowercase()
             val isVid = mime.startsWith("video/") || ext in videoExts
-            DebugLogger.log("PICKER", "  item: name=$name mime=$mime isVideo=$isVid uri=$uri")
+            DebugLogger.log("PICKER", "  $name ($mime) vid=$isVid")
             PickedMedia(uri = uri, name = name, isVideo = isVid)
         }
         pickedMedia = pickedMedia + mapped
@@ -115,92 +123,93 @@ fun TripCutScreen() {
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 20.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Header
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(13.dp))
                         .background(Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFF43F5E)))),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Movie, contentDescription = null, tint = Color(0xFF09090B))
+                    Text("🎬", fontSize = 20.sp)
                 }
                 Column {
-                    Text("TripCut Studio", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("100s of trip photos & videos → Reels, Shorts & Full Film", fontSize = 12.sp, color = Color(0xFFA1A1AA))
+                    Text("TripCut", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("📸 + 🎥  ➔  📱 Reels · Shorts · 🎞️ Film", fontSize = 12.sp, color = Color(0xFFA1A1AA))
                 }
             }
         }
 
-        // Step 1: Pick Media
+        // 1. Media
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF18181B)),
                 border = BorderStroke(1.dp, Color(0xFF27272A)),
                 shape = RoundedCornerShape(18.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("1. Select Trip Photos & Videos", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    Button(
-                        onClick = {
-                            try {
-                                mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            } catch (_: Exception) {
-                                docPicker.launch(arrayOf("image/*", "video/*"))
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("1 · 📂 Media", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        if (pickedMedia.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("📸 $photoCount  🎥 $videoCount", fontSize = 12.sp, color = Color(0xFFFBBF24), fontWeight = FontWeight.SemiBold)
+                                IconButton(onClick = { pickedMedia = emptyList() }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Clear", tint = Color(0xFFF43F5E), modifier = Modifier.size(18.dp))
+                                }
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF27272A), contentColor = Color.White)
-                    ) {
-                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (pickedMedia.isEmpty()) "Pick from Gallery" else "Add More from Gallery")
-                    }
-                    OutlinedButton(
-                        onClick = { docPicker.launch(arrayOf("image/*", "video/*")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Browse Files / Folders", fontSize = 12.sp, color = Color(0xFFFBBF24))
+                        }
                     }
 
-                    if (pickedMedia.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                try {
+                                    mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                } catch (_: Exception) {
+                                    docPicker.launch(arrayOf("image/*", "video/*"))
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF27272A), contentColor = Color.White)
                         ) {
-                            Text(
-                                "$photoCount photos · $videoCount videos selected",
-                                fontSize = 13.sp,
-                                color = Color(0xFFFBBF24),
-                                fontWeight = FontWeight.Medium
-                            )
-                            TextButton(onClick = { pickedMedia = emptyList() }) {
-                                Text("Clear", color = Color(0xFFF43F5E), fontSize = 12.sp)
-                            }
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Gallery", fontSize = 13.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { docPicker.launch(arrayOf("image/*", "video/*")) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFFFBBF24))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Files", fontSize = 13.sp, color = Color(0xFFFBBF24))
                         }
                     }
                 }
             }
         }
 
-        // Step 2: Style Selection
+        // 2. Style
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("2. Choose Editing Style", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Color.White)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("2 · 🎨 Style", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(TRIP_STYLES) { style ->
                         val active = style.id == selectedStyle.id
                         Card(
                             modifier = Modifier
-                                .width(200.dp)
+                                .width(136.dp)
                                 .clickable { selectedStyle = style },
                             colors = CardDefaults.cardColors(
                                 containerColor = if (active) Color(0xFF292014) else Color(0xFF18181B)
@@ -211,13 +220,13 @@ fun TripCutScreen() {
                             ),
                             shape = RoundedCornerShape(16.dp)
                         ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text(style.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
-                                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(style.accentHex)))
+                                    Text(style.emoji, fontSize = 20.sp)
+                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(style.accentHex)))
                                 }
+                                Text(style.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
                                 Text(style.tagline, fontSize = 11.sp, color = Color(style.accentHex), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(style.description, fontSize = 11.sp, color = Color(0xFFA1A1AA), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -225,19 +234,19 @@ fun TripCutScreen() {
             }
         }
 
-        // Step 3: Trip Options
+        // 3. Export Options
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF18181B)),
                 border = BorderStroke(1.dp, Color(0xFF27272A)),
                 shape = RoundedCornerShape(18.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("3. Trip Details & Export", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("3 · ⚙️ Options", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     OutlinedTextField(
                         value = tripTitle,
                         onValueChange = { tripTitle = it },
-                        label = { Text("Trip Name") },
+                        label = { Text("✏️ Title") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
@@ -247,10 +256,7 @@ fun TripCutScreen() {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("Smart Crop (9:16 Full-Bleed)", fontSize = 13.sp, color = Color.White)
-                            Text("Fill vertical screen without black bars", fontSize = 11.sp, color = Color(0xFFA1A1AA))
-                        }
+                        Text("📱 9:16 Full-Bleed Crop", fontSize = 13.sp, color = Color.White)
                         Switch(checked = smartCrop, onCheckedChange = { smartCrop = it })
                     }
                     Row(
@@ -258,10 +264,7 @@ fun TripCutScreen() {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("1080p Full HD", fontSize = 13.sp, color = Color.White)
-                            Text("Off = 720p faster export", fontSize = 11.sp, color = Color(0xFFA1A1AA))
-                        }
+                        Text("✨ 1080p HD (Off = 720p)", fontSize = 13.sp, color = Color.White)
                         Switch(checked = highQuality, onCheckedChange = { highQuality = it })
                     }
                 }
@@ -276,7 +279,7 @@ fun TripCutScreen() {
                     errorMsg = null
                     exportedVideos = emptyList()
                     progressPct = 5
-                    progressMsg = "Preparing ${pickedMedia.size} items..."
+                    progressMsg = "⏳ ${pickedMedia.size} items..."
                     scope.launch {
                         try {
                             val res = VideoEngine.renderPack(
@@ -299,17 +302,18 @@ fun TripCutScreen() {
                     }
                 },
                 enabled = pickedMedia.isNotEmpty() && !isRendering,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Text(
-                    if (isRendering) "Rendering Videos..." else "Create Reels, Shorts & Full Film",
-                    fontWeight = FontWeight.Bold
+                    if (isRendering) "⏳ Rendering..." else "🚀 Create Reels · Shorts · Film",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
                 )
             }
 
             if (isRendering) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
                     progress = { progressPct / 100f },
                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
@@ -320,17 +324,14 @@ fun TripCutScreen() {
 
             if (errorMsg != null) {
                 Spacer(Modifier.height(8.dp))
-                Text("Error: $errorMsg", color = Color(0xFFF43F5E), fontSize = 12.sp)
+                Text("❌ $errorMsg", color = Color(0xFFF43F5E), fontSize = 12.sp)
             }
         }
 
         // Exported Results
         if (exportedVideos.isNotEmpty()) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF10B981))
-                    Text("Ready to Upload (${exportedVideos.size} Videos)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
+                Text("✅ Ready (${exportedVideos.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF10B981))
             }
 
             items(exportedVideos) { out ->
@@ -339,22 +340,16 @@ fun TripCutScreen() {
                     border = BorderStroke(1.dp, Color(0xFF27272A)),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(out.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
-                                Text("${out.platformLabel} · ${out.clipCount} clips · ${out.sizeMb}", fontSize = 12.sp, color = Color(0xFFA1A1AA))
-                            }
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column {
+                            Text("🎞️ ${out.title}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                            Text("${out.platformLabel} · ${out.clipCount} clips · ${out.sizeMb}", fontSize = 12.sp, color = Color(0xFFA1A1AA))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(
                                 onClick = {
                                     val uri = VideoEngine.saveVideoToGallery(context, out.file)
-                                    val msg = if (uri != null) "Saved to Movies/TripCut!" else "Could not save to Gallery"
+                                    val msg = if (uri != null) "✅ Saved!" else "❌ Save failed"
                                     DebugLogger.log("GALLERY", "Save ${out.file.name} -> $uri")
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
@@ -363,7 +358,7 @@ fun TripCutScreen() {
                             ) {
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Save to Gallery", fontSize = 12.sp)
+                                Text("Save", fontSize = 12.sp)
                             }
                             Button(
                                 onClick = {
@@ -377,14 +372,14 @@ fun TripCutScreen() {
                                         putExtra(Intent.EXTRA_STREAM, shareUri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    context.startActivity(Intent.createChooser(intent, "Upload ${out.title}"))
+                                    context.startActivity(Intent.createChooser(intent, out.title))
                                 },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Share / Post", fontSize = 12.sp)
+                                Text("Share", fontSize = 12.sp)
                             }
                         }
                     }
@@ -399,30 +394,28 @@ fun TripCutScreen() {
                 border = BorderStroke(1.dp, Color(0xFF27272A)),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Debug Logs (${DebugLogger.entries.size})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFFFBBF24))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { DebugLogger.clear() }) {
-                                Text("Clear", fontSize = 11.sp, color = Color(0xFFA1A1AA))
+                        Text("🐞 Logs (${DebugLogger.entries.size})", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Color(0xFFFBBF24))
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { DebugLogger.clear() }, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Clear logs", tint = Color(0xFFA1A1AA), modifier = Modifier.size(16.dp))
                             }
                             Button(
                                 onClick = {
                                     val ok = DebugLogger.copyToClipboard(context)
-                                    Toast.makeText(
-                                        context,
-                                        if (ok) "Logs copied to clipboard!" else "Copy failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    Toast.makeText(context, if (ok) "📋 Copied!" else "❌ Copy failed", Toast.LENGTH_SHORT).show()
                                 },
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                Text("Copy Logs", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -430,7 +423,7 @@ fun TripCutScreen() {
                         text = DebugLogger.entries.takeLast(35).joinToString("\n"),
                         fontSize = 10.sp,
                         lineHeight = 14.sp,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        fontFamily = FontFamily.Monospace,
                         color = Color(0xFFD4D4D8)
                     )
                 }

@@ -35,13 +35,13 @@
           </svg>
         </div>
         <div>
-          <h1 class="text-2xl font-bold tracking-tight text-white">TripCut Studio</h1>
-          <p class="text-sm text-zinc-400">Drop 100s of trip photos &amp; videos → get edited Reels, Shorts &amp; a Full Film</p>
+          <h1 class="text-2xl font-bold tracking-tight text-white">🎬 TripCut</h1>
+          <p class="text-sm text-zinc-400">📸 + 🎥 ➔ 📱 Reels · Shorts · 🎞️ Full Film</p>
         </div>
       </div>
       <div id="engine-badge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-zinc-900 border border-zinc-800 text-zinc-300">
         <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-        Checking FFmpeg engine...
+        ⚡ Engine
       </div>
     </header>
 
@@ -51,23 +51,23 @@
       <div class="lg:col-span-5 space-y-6">
         <section class="glass rounded-2xl p-6">
           <div class="flex items-center justify-between mb-4">
-            <h2 class="text-base font-semibold text-white">1. Upload Trip Media</h2>
-            <span class="text-xs text-zinc-400">Photos, Videos &amp; Optional Music</span>
+            <h2 class="text-base font-semibold text-white">1 · 📂 Media</h2>
+            <span class="text-xs text-zinc-400">📸 🎥 🎵</span>
           </div>
 
           <div id="drop-zone" class="border-2 border-dashed border-zinc-700 hover:border-amber-400/70 transition-colors rounded-xl p-6 text-center cursor-pointer bg-zinc-950/50">
             <svg class="w-10 h-10 mx-auto text-zinc-400 mb-3" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
             </svg>
-            <p class="text-sm font-medium text-zinc-200 mb-1">Drag &amp; drop 100s of photos &amp; videos here</p>
-            <p class="text-xs text-zinc-500 mb-4">Supports JPG, PNG, WebP, MP4, MOV, MKV, MP3/WAV</p>
+            <p class="text-sm font-medium text-zinc-200 mb-1">Drop 100s of 📸 &amp; 🎥 here</p>
+            <p class="text-xs text-zinc-500 mb-4">JPG · PNG · MP4 · MOV · MP3</p>
             <div class="flex flex-wrap justify-center gap-2">
               <label class="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-white cursor-pointer transition">
-                Select Files
+                🖼️ Files
                 <input id="file-input" type="file" multiple accept="image/*,video/*,audio/*" class="hidden" />
               </label>
               <label class="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-amber-300 cursor-pointer transition">
-                Select Trip Folder
+                📁 Folder
                 <input id="folder-input" type="file" webkitdirectory directory multiple class="hidden" />
               </label>
             </div>
@@ -76,34 +76,34 @@
           <!-- Queued File Summary -->
           <div id="file-summary" class="hidden mt-4 pt-4 border-t border-zinc-800/80">
             <div class="flex items-center justify-between text-xs text-zinc-300 mb-2">
-              <span id="summary-counts" class="font-medium">0 files selected</span>
-              <button id="clear-files-btn" class="text-rose-400 hover:text-rose-300">Clear all</button>
+              <span id="summary-counts" class="font-medium">0 files</span>
+              <button id="clear-files-btn" class="text-rose-400 hover:text-rose-300">🗑️ Clear</button>
             </div>
             <div id="file-chips" class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto"></div>
           </div>
         </section>
 
         <section class="glass rounded-2xl p-6 space-y-4">
-          <h2 class="text-base font-semibold text-white">2. Trip Details &amp; Output Options</h2>
+          <h2 class="text-base font-semibold text-white">2 · ⚙️ Options</h2>
           <div>
-            <label class="block text-xs font-medium text-zinc-400 mb-1.5">Trip Title (used on intro cards)</label>
-            <input id="trip-title" type="text" value="Summer EuroTrip 2026" placeholder="e.g. Kyoto & Tokyo Adventure"
+            <label class="block text-xs font-medium text-zinc-400 mb-1.5">✏️ Title</label>
+            <input id="trip-title" type="text" value="Summer EuroTrip 2026" placeholder="e.g. Kyoto 2026"
               class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white focus:outline-none focus:border-amber-400" />
           </div>
 
           <div class="grid grid-cols-2 gap-3">
             <div>
-              <label class="block text-xs font-medium text-zinc-400 mb-1.5">Vertical Framing (9:16)</label>
+              <label class="block text-xs font-medium text-zinc-400 mb-1.5">📱 9:16 Fit</label>
               <select id="framing-select" class="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:border-amber-400">
-                <option value="fit_blur">Blur Backdrop (Keep Full Shot)</option>
-                <option value="smart_crop">Smart Crop (Full-Bleed Fill)</option>
+                <option value="fit_blur">🌫️ Blur Backdrop</option>
+                <option value="smart_crop">✂️ Smart Crop</option>
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-zinc-400 mb-1.5">Render Resolution</label>
+              <label class="block text-xs font-medium text-zinc-400 mb-1.5">✨ Quality</label>
               <select id="quality-select" class="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:border-amber-400">
-                <option value="1080p">1080p Full HD (Best)</option>
-                <option value="720p">720p Fast Preview</option>
+                <option value="1080p">1080p HD</option>
+                <option value="720p">720p Fast</option>
               </select>
             </div>
           </div>
