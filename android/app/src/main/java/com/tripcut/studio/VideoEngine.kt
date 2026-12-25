@@ -276,12 +276,13 @@ object VideoEngine {
                     .setImageDurationMs(photoMs)
                     .build()
                 EditedMediaItem.Builder(mi)
+                    .setDurationUs(photoMs * 1000L)
                     .setFrameRate(30)
                     .setEffects(effects)
                     .build()
             } else {
                 val durMs = getVideoDurationMs(context, picked.uri)
-                val clipDur = durMs.coerceAtMost(videoMaxMs).coerceAtLeast(800L)
+                val clipDur = durMs.coerceAtMost(videoMaxMs).coerceAtLeast(150L)
                 val mi = MediaItem.Builder()
                     .setUri(picked.uri)
                     .setClippingConfiguration(
