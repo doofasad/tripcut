@@ -313,7 +313,6 @@ object VideoEngine {
         val targetBitrate = if (highQuality) 14_000_000 else 8_000_000
         val encoderSettings = VideoEncoderSettings.Builder()
             .setBitrate(targetBitrate)
-            .experimentalSetEnableHighQualityTargeting(true)
             .build()
         val encoderFactory = DefaultEncoderFactory.Builder(context)
             .setRequestedVideoEncoderSettings(encoderSettings)
