@@ -22,12 +22,14 @@ import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,7 +101,8 @@ object VideoEngine {
                 photoMs = (style.photoDurationMs * 0.85).toLong().coerceAtLeast(1000L),
                 videoMaxMs = (style.videoMaxDurationMs * 0.75).toLong().coerceAtLeast(1500L),
                 style = style,
-                smartCrop = smartCrop
+                smartCrop = smartCrop,
+                highQuality = highQuality
             )
             DebugLogger.log("EXPORT", "Finished Reel 9:16: ${reelFile.length()} bytes")
             results.add(
@@ -128,7 +131,8 @@ object VideoEngine {
                 photoMs = (style.photoDurationMs * 0.55).toLong().coerceAtLeast(850L),
                 videoMaxMs = (style.videoMaxDurationMs * 0.5).toLong().coerceAtLeast(1200L),
                 style = style,
-                smartCrop = smartCrop
+                smartCrop = smartCrop,
+                highQuality = highQuality
             )
             DebugLogger.log("EXPORT", "Finished Short 9:16: ${shortFile.length()} bytes")
             results.add(
@@ -143,7 +147,7 @@ object VideoEngine {
                 )
             )
 
-            // 3. Full-Size Trip Film (16:9) - full chronological story
+            // 3. Full-Size Trip Film (16:9) - full chronological story (fit without 3x portrait crop zoom)
             val fullItems = sampleItems(preparedMedia, 45)
             val fullFile = File(exportDir, "${slug}_full_film_16x9.mp4")
             onProgress(76, "Rendering Full-Size Trip Film (16:9)...")
@@ -157,7 +161,8 @@ object VideoEngine {
                 photoMs = style.photoDurationMs,
                 videoMaxMs = style.videoMaxDurationMs,
                 style = style,
-                smartCrop = smartCrop
+                smartCrop = false,
+                highQuality = highQuality
             )
             DebugLogger.log("EXPORT", "Finished Full Film 16:9: ${fullFile.length()} bytes")
             results.add(
@@ -190,7 +195,7 @@ object VideoEngine {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(srcUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
 
-            val maxDim = 1920
+            val maxDim = 2560
             var sampleSize = 1
             while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
                 sampleSize *= 2
@@ -215,7 +220,7 @@ object VideoEngine {
             }
 
             FileOutputStream(dstFile).use { out ->
-                finalBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 97, out)
             }
             finalBmp.recycle()
             Uri.fromFile(dstFile)
@@ -251,7 +256,8 @@ object VideoEngine {
         photoMs: Long,
         videoMaxMs: Long,
         style: EditingStyle,
-        smartCrop: Boolean
+        smartCrop: Boolean,
+        highQuality: Boolean
     ) {
         if (outFile.exists()) outFile.delete()
 
@@ -304,6 +310,15 @@ object VideoEngine {
             .experimentalSetForceAudioTrack(true)
             .build()
 
+        val targetBitrate = if (highQuality) 14_000_000 else 8_000_000
+        val encoderSettings = VideoEncoderSettings.Builder()
+            .setBitrate(targetBitrate)
+            .experimentalSetEnableHighQualityTargeting(true)
+            .build()
+        val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(encoderSettings)
+            .build()
+
         val done = CompletableDeferred<Unit>()
         val mainHandler = Handler(Looper.getMainLooper())
 
@@ -311,6 +326,7 @@ object VideoEngine {
             val transformer = Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(encoderFactory)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         done.complete(Unit)
