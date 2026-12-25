@@ -44,7 +44,7 @@ object DebugLogger {
             append("[$ts][ERROR][$tag] $message")
             if (throwable != null) {
                 append("\n")
-                append(sw.toString().take(1800))
+                append(sw.toString().take(6000))
             }
         }
         Log.e(TAG, line, throwable)

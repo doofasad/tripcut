@@ -265,6 +265,7 @@ object VideoEngine {
             if (!picked.isVideo) {
                 val mi = MediaItem.Builder()
                     .setUri(picked.uri)
+                    .setMimeType(MimeTypes.IMAGE_JPEG)
                     .setImageDurationMs(photoMs)
                     .build()
                 EditedMediaItem.Builder(mi)
@@ -312,7 +313,9 @@ object VideoEngine {
                         exportResult: ExportResult,
                         exportException: ExportException
                     ) {
-                        val detail = "${exportException.errorCodeName}: ${exportException.cause?.message ?: exportException.message}"
+                        val rootCause = generateSequence<Throwable>(exportException) { it.cause }.last()
+                        val detail = "code=${exportException.errorCode} (${exportException.errorCodeName}) | ${exportException.message} | root=${rootCause.javaClass.simpleName}: ${rootCause.message}"
+                        DebugLogger.error("TRANSFORMER", detail, exportException)
                         done.completeExceptionally(RuntimeException(detail, exportException))
                     }
                 })
