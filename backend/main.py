@@ -14,7 +14,16 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .pipeline import JOBS, JobState, load_job_state, run_tripcut_job, save_job_state
+from .pipeline import (
+    JOBS,
+
+    JobState,
+    is_running,
+    load_job_state,
+    reconcile_jobs,
+    run_tripcut_job,
+    save_job_state,
+)
 from .styles import STYLES, list_styles_payload
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -27,6 +36,9 @@ UPLOADS_ROOT.mkdir(parents=True, exist_ok=True)
 OUTPUTS_ROOT.mkdir(parents=True, exist_ok=True)
 
 EXECUTOR = ThreadPoolExecutor(max_workers=2)
+
+# A restart leaves jobs persisted mid-run with no worker: make them retryable.
+RECONCILED_JOBS = reconcile_jobs(OUTPUTS_ROOT)
 
 app = FastAPI(
     title="TripCut Studio API",
@@ -122,7 +134,7 @@ def start_job(
     job = load_job_state(job_id, OUTPUTS_ROOT)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.status in ("analyzing", "rendering"):
+    if is_running(job_id) or job.status in ("analyzing", "rendering"):
         raise HTTPException(status_code=409, detail="Job is already running")
 
     job.trip_title = trip_title.strip() or job.trip_title
@@ -154,9 +166,16 @@ def cancel_job(job_id: str) -> dict:
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     job.cancel_requested = True
-    job.message = "Cancelling after current clip..."
+    if not is_running(job_id):
+        # Nothing is left to read the flag (queued behind another job, or orphaned
+        # by a restart), so cancel has to resolve here instead of never.
+        job.status = "cancelled"
+        job.message = "Render cancelled."
+        job.eta_seconds = None
+    else:
+        job.message = "Cancelling after current clip..."
     save_job_state(job, OUTPUTS_ROOT / job_id)
-    return {"job_id": job_id, "cancel_requested": True}
+    return {"job_id": job_id, "cancel_requested": True, "status": job.status}
 
 
 @app.get("/api/jobs/{job_id}")

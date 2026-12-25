@@ -42,6 +42,46 @@ class JobState:
 
 
 JOBS: Dict[str, JobState] = {}
+# Jobs with a worker actually attached in this process. After a restart this is
+# empty, which is how a persisted "rendering" job is told apart from a live one.
+RUNNING: set = set()
+
+RUNNING_STATES = ("queued", "analyzing", "rendering")
+
+
+def is_running(job_id: str) -> bool:
+    return job_id in RUNNING
+
+
+def reconcile_jobs(outputs_root: Path) -> int:
+    """Mark jobs a restart left mid-run as interrupted, so they can be retried.
+
+    A job persisted as queued/analyzing/rendering has no worker after the process
+    restarts. Leaving it as "rendering" makes it impossible to start again and
+    impossible to cancel, so on startup those become "interrupted".
+    """
+    if not outputs_root.exists():
+        return 0
+    fixed = 0
+    for job_dir in sorted(outputs_root.iterdir()):
+        if not job_dir.is_dir():
+            continue
+        job_file = job_dir / "job.json"
+        if not job_file.exists():
+            continue
+        try:
+            job = JobState(**json.loads(job_file.read_text(encoding="utf-8")))
+        except Exception:
+            continue
+        if job.status in RUNNING_STATES:
+            job.status = "interrupted"
+            job.message = "Interrupted by a server restart. Start it again to re-render."
+            job.eta_seconds = None
+            job.cancel_requested = False
+            save_job_state(job, job_dir)
+            JOBS[job.job_id] = job
+            fixed += 1
+    return fixed
 
 
 def _slugify(text: str) -> str:
@@ -82,6 +122,13 @@ def run_tripcut_job(
     quality: str = "1080p",
 ) -> None:
     job = JOBS[job_id]
+    if job.cancel_requested or job.status == "cancelled":
+        job.status = "cancelled"
+        job.message = "Render cancelled."
+        job.eta_seconds = None
+        save_job_state(job, output_dir)
+        return
+    RUNNING.add(job_id)
     style = STYLES.get(style_id, STYLES["vlog"])
     slug = _slugify(trip_title)
     t_start = time.monotonic()
@@ -289,6 +336,8 @@ def run_tripcut_job(
                 progress_cb=on_clip_progress,
                 cancel_check=is_cancelled,
             )
+            if is_cancelled():
+                raise InterruptedError("Job cancelled by user")
             generate_poster_frame(out_path, poster_path, dur)
             clips_done_before += len(plan)
 
@@ -309,6 +358,9 @@ def run_tripcut_job(
                     clip_count=len(plan),
                 )
             )
+
+        if is_cancelled():
+            raise InterruptedError("Job cancelled by user")
 
         job.progress = 96
         job.eta_seconds = 2
@@ -357,3 +409,5 @@ def run_tripcut_job(
         job.error = str(exc)
         job.message = f"Render failed: {exc}"
         persist()
+    finally:
+        RUNNING.discard(job_id)

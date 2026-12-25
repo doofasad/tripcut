@@ -6,3 +6,4 @@ data/
 *.mp4
 *.zip
 .DS_Store
+!static/sample_preview.mp4

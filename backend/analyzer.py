@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -52,10 +52,28 @@ def _natural_sort_key(text: str) -> List[object]:
     return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", text)]
 
 
-def _parse_datetime(raw: Optional[str]) -> Optional[datetime]:
+def _parse_datetime(raw: Optional[str], assume_utc: bool = False) -> Optional[datetime]:
+    """Parse a timestamp to naive *local* time.
+
+    Photo EXIF is local wall-clock time and stays as it is. Video creation_time is
+    UTC by definition (and often written without an offset), so it is converted to
+    local time instead of having its offset stripped: otherwise every clip sorts
+    hours away from the photos taken at the same moment.
+    """
     if not raw:
         return None
-    cleaned = raw.strip().replace("Z", "+00:00")
+    cleaned = raw.strip()
+    aware: Optional[datetime] = None
+    try:
+        aware = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        if aware.tzinfo is None:
+            aware = None
+    except ValueError:
+        aware = None
+
+    if aware is not None:
+        return aware.astimezone().replace(tzinfo=None)
+
     for fmt in (
         "%Y:%m:%d %H:%M:%S",
         "%Y-%m-%d %H:%M:%S",
@@ -63,13 +81,13 @@ def _parse_datetime(raw: Optional[str]) -> Optional[datetime]:
         "%Y-%m-%dT%H:%M:%S.%f",
     ):
         try:
-            return datetime.strptime(cleaned[:19], fmt)
+            parsed = datetime.strptime(cleaned[:19], fmt)
         except ValueError:
             continue
-    try:
-        return datetime.fromisoformat(cleaned).replace(tzinfo=None)
-    except ValueError:
-        return None
+        if assume_utc:
+            return parsed.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+        return parsed
+    return None
 
 
 def _analyze_photo(path: Path, item_id: str) -> Optional[MediaItem]:
@@ -154,7 +172,8 @@ def _analyze_video(path: Path, item_id: str) -> Optional[MediaItem]:
     duration = float(fmt.get("duration") or video_stream.get("duration") or 3.0)
     captured_at = _parse_datetime(
         fmt.get("tags", {}).get("creation_time")
-        or video_stream.get("tags", {}).get("creation_time")
+        or video_stream.get("tags", {}).get("creation_time"),
+        assume_utc=True,          # MP4 creation_time is UTC
     )
 
     # Videos naturally get a slight engagement boost over static photos

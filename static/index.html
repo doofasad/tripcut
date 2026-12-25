@@ -315,7 +315,7 @@
     }
 
     function updateJobProgressUI(job) {
-      const icons = { queued: '⏳', analyzing: '🔍', rendering: '🎞️', completed: '✅', cancelled: '✖', failed: '❌' };
+      const icons = { queued: '⏳', analyzing: '🔍', rendering: '🎞️', completed: '✅', cancelled: '✖', failed: '❌', interrupted: '⏸️' };
       const label = `${icons[job.status] || '⏳'} ${job.status.toUpperCase()}`;
       setProgress(job.progress || 0, label, job.message || '', job.eta_seconds);
       const running = ['queued', 'analyzing', 'rendering'].includes(job.status);
@@ -333,7 +333,7 @@
             clearInterval(pollTimer);
             generateBtn.disabled = queuedFiles.length === 0;
             renderResults(job);
-          } else if (job.status === 'failed' || job.status === 'cancelled') {
+          } else if (job.status === 'failed' || job.status === 'cancelled' || job.status === 'interrupted') {
             clearInterval(pollTimer);
             generateBtn.disabled = queuedFiles.length === 0;
           }
