@@ -181,7 +181,8 @@ def main(argv: List[str] | None = None) -> int:
             f"({len(silences)} silences measured)")
         segments.extend(segs)
 
-    segments.sort(key=lambda s: (s.source, s.start))
+    order = {str(src.path): i for i, src in enumerate(sources)}
+    segments.sort(key=lambda s: (order.get(s.source, 10 ** 6), s.start))
     before = len(segments)
     segments = dedupe(segments)
     if len(segments) != before:

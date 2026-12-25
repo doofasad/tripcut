@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -21,7 +22,35 @@ class Source:
     height: int = 0
     has_audio: bool = False
     fps: float = 30.0
+    captured_at: Optional[datetime] = None
     error: Optional[str] = None
+
+
+def _local_time(raw: Optional[str], assume_utc: bool = False) -> Optional[datetime]:
+    """Timestamp -> naive local time.
+
+    MP4 creation_time is UTC (often written without an offset); photo EXIF is
+    local wall-clock. Converting instead of stripping the offset is what keeps a
+    mixed folder in the order it was actually shot.
+    """
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    try:
+        aware = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError:
+        aware = None
+    if aware is not None and aware.tzinfo is not None:
+        return aware.astimezone().replace(tzinfo=None)
+    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            parsed = datetime.strptime(cleaned[:19], fmt)
+        except ValueError:
+            continue
+        if assume_utc:
+            return parsed.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+        return parsed
+    return None
 
 
 def probe(path: Path) -> Source:
@@ -35,6 +64,14 @@ def probe(path: Path) -> Source:
 
             with Image.open(path) as img:
                 src.width, src.height = img.size
+                exif = img.getexif()
+                if exif:
+                    from PIL import ExifTags
+
+                    tags = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
+                    src.captured_at = _local_time(
+                        tags.get("DateTimeOriginal") or tags.get("DateTime")
+                    )
             src.duration = 0.0
         except Exception as exc:  # unreadable image (bad HEIC, truncated jpg)
             src.error = f"{type(exc).__name__}: {exc}"
@@ -77,6 +114,11 @@ def probe(path: Path) -> Source:
                 rotation = abs(int(sd["rotation"]))
         if rotation in (90, 270):
             src.width, src.height = src.height, src.width
+    tags = (v or {}).get("tags", {}) if v else {}
+    src.captured_at = _local_time(
+        fmt.get("tags", {}).get("creation_time") or tags.get("creation_time"),
+        assume_utc=True,
+    )
     if kind == "video" and (not v or src.duration <= 0):
         src.error = "no video stream or zero duration"
     return src
@@ -96,4 +138,6 @@ def inventory(folder: Path):
             rejected.append((p, src.error))
         else:
             usable.append(src)
+    # shoot order, not filename order: a mixed folder is the case that matters
+    usable.sort(key=lambda s: (s.captured_at is None, s.captured_at or datetime.max, s.path.name))
     return usable, rejected
