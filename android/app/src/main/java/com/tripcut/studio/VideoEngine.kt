@@ -2,6 +2,10 @@ package com.tripcut.studio
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -28,6 +32,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 
 object VideoEngine {
@@ -47,6 +52,10 @@ object VideoEngine {
         val exportDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "TripCut").apply {
             mkdirs()
         }
+        val cachePrepDir = File(context.cacheDir, "tripcut_prep").apply {
+            if (exists()) deleteRecursively()
+            mkdirs()
+        }
         val slug = tripTitle.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "trip" }
 
         val vertW = if (highQuality) 1080 else 720
@@ -56,89 +65,156 @@ object VideoEngine {
 
         val results = mutableListOf<ExportedVideo>()
 
-        // 1. Instagram Reel (9:16) - up to 12 curated items
-        val reelItems = sampleItems(media, 12)
-        val reelFile = File(exportDir, "${slug}_instagram_reel_9x16.mp4")
-        onProgress(15, "Rendering Instagram Reel (9:16)...")
-        exportSequence(
-            context = context,
-            items = reelItems,
-            outFile = reelFile,
-            width = vertW,
-            height = vertH,
-            photoMs = (style.photoDurationMs * 0.85).toLong().coerceAtLeast(1000L),
-            videoMaxMs = (style.videoMaxDurationMs * 0.75).toLong().coerceAtLeast(1500L),
-            style = style,
-            smartCrop = smartCrop
-        )
-        results.add(
-            ExportedVideo(
-                id = "reel_1",
-                title = "Highlight Reel",
-                platformLabel = "Instagram Reels (9:16)",
-                aspectRatio = "9:16",
-                file = reelFile,
-                clipCount = reelItems.size,
-                sizeMb = formatMb(reelFile.length())
-            )
-        )
+        try {
+            // Pre-normalize photos (downscale <= 1920px + fix EXIF rotation) so Media3 GL never OOMs on 48MP photos
+            onProgress(8, "Preparing ${media.size} photos & videos...")
+            val preparedMedia = media.mapIndexed { idx, item ->
+                if (item.isVideo) {
+                    item
+                } else {
+                    val preparedUri = preparePhotoForMedia3(context, item.uri, File(cachePrepDir, "img_$idx.jpg"))
+                    item.copy(uri = preparedUri)
+                }
+            }
 
-        // 2. YouTube Short / TikTok (9:16) - fast-cut montage
-        val shortItems = sampleItems(media.reversed(), 14)
-        val shortFile = File(exportDir, "${slug}_youtube_short_9x16.mp4")
-        onProgress(48, "Rendering YouTube Short / TikTok (9:16)...")
-        exportSequence(
-            context = context,
-            items = shortItems,
-            outFile = shortFile,
-            width = vertW,
-            height = vertH,
-            photoMs = (style.photoDurationMs * 0.55).toLong().coerceAtLeast(850L),
-            videoMaxMs = (style.videoMaxDurationMs * 0.5).toLong().coerceAtLeast(1200L),
-            style = style,
-            smartCrop = smartCrop
-        )
-        results.add(
-            ExportedVideo(
-                id = "short_1",
-                title = "Rapid Montage Short",
-                platformLabel = "YouTube Shorts / TikTok (9:16)",
-                aspectRatio = "9:16",
-                file = shortFile,
-                clipCount = shortItems.size,
-                sizeMb = formatMb(shortFile.length())
+            // 1. Instagram Reel (9:16) - up to 12 curated items
+            val reelItems = sampleItems(preparedMedia, 12)
+            val reelFile = File(exportDir, "${slug}_instagram_reel_9x16.mp4")
+            onProgress(18, "Rendering Instagram Reel (9:16)...")
+            exportSequence(
+                context = context,
+                items = reelItems,
+                outFile = reelFile,
+                width = vertW,
+                height = vertH,
+                photoMs = (style.photoDurationMs * 0.85).toLong().coerceAtLeast(1000L),
+                videoMaxMs = (style.videoMaxDurationMs * 0.75).toLong().coerceAtLeast(1500L),
+                style = style,
+                smartCrop = smartCrop
             )
-        )
-
-        // 3. Full-Size Trip Film (16:9) - full chronological story
-        val fullItems = sampleItems(media, 45)
-        val fullFile = File(exportDir, "${slug}_full_film_16x9.mp4")
-        onProgress(75, "Rendering Full-Size Trip Film (16:9)...")
-        exportSequence(
-            context = context,
-            items = fullItems,
-            outFile = fullFile,
-            width = landW,
-            height = landH,
-            photoMs = style.photoDurationMs,
-            videoMaxMs = style.videoMaxDurationMs,
-            style = style,
-            smartCrop = smartCrop
-        )
-        results.add(
-            ExportedVideo(
-                id = "full_1",
-                title = "Full-Size Trip Film",
-                platformLabel = "YouTube / Full HD (16:9)",
-                aspectRatio = "16:9",
-                file = fullFile,
-                clipCount = fullItems.size,
-                sizeMb = formatMb(fullFile.length())
+            results.add(
+                ExportedVideo(
+                    id = "reel_1",
+                    title = "Highlight Reel",
+                    platformLabel = "Instagram Reels (9:16)",
+                    aspectRatio = "9:16",
+                    file = reelFile,
+                    clipCount = reelItems.size,
+                    sizeMb = formatMb(reelFile.length())
+                )
             )
-        )
 
-        onProgress(100, "Done! ${results.size} edited videos ready.")
-        results
+            // 2. YouTube Short / TikTok (9:16) - fast-cut montage
+            val shortItems = sampleItems(preparedMedia.reversed(), 14)
+            val shortFile = File(exportDir, "${slug}_youtube_short_9x16.mp4")
+            onProgress(50, "Rendering YouTube Short / TikTok (9:16)...")
+            exportSequence(
+                context = context,
+                items = shortItems,
+                outFile = shortFile,
+                width = vertW,
+                height = vertH,
+                photoMs = (style.photoDurationMs * 0.55).toLong().coerceAtLeast(850L),
+                videoMaxMs = (style.videoMaxDurationMs * 0.5).toLong().coerceAtLeast(1200L),
+                style = style,
+                smartCrop = smartCrop
+            )
+            results.add(
+                ExportedVideo(
+                    id = "short_1",
+                    title = "Rapid Montage Short",
+                    platformLabel = "YouTube Shorts / TikTok (9:16)",
+                    aspectRatio = "9:16",
+                    file = shortFile,
+                    clipCount = shortItems.size,
+                    sizeMb = formatMb(shortFile.length())
+                )
+            )
+
+            // 3. Full-Size Trip Film (16:9) - full chronological story
+            val fullItems = sampleItems(preparedMedia, 45)
+            val fullFile = File(exportDir, "${slug}_full_film_16x9.mp4")
+            onProgress(76, "Rendering Full-Size Trip Film (16:9)...")
+            exportSequence(
+                context = context,
+                items = fullItems,
+                outFile = fullFile,
+                width = landW,
+                height = landH,
+                photoMs = style.photoDurationMs,
+                videoMaxMs = style.videoMaxDurationMs,
+                style = style,
+                smartCrop = smartCrop
+            )
+            results.add(
+                ExportedVideo(
+                    id = "full_1",
+                    title = "Full-Size Trip Film",
+                    platformLabel = "YouTube / Full HD (16:9)",
+                    aspectRatio = "16:9",
+                    file = fullFile,
+                    clipCount = fullItems.size,
+                    sizeMb = formatMb(fullFile.length())
+                )
+            )
+
+            onProgress(100, "Done! ${results.size} edited videos ready.")
+            results
+        } finally {
+            cachePrepDir.deleteRecursively()
+        }
+    }
+
+    private fun preparePhotoForMedia3(context: Context, srcUri: Uri, dstFile: File): Uri {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(srcUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+
+            val maxDim = 1920
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+                sampleSize *= 2
+            }
+
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val rawBmp = context.contentResolver.openInputStream(srcUri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            } ?: return srcUri
+
+            val rotation = readExifRotation(context, srcUri)
+            val finalBmp = if (rotation != 0) {
+                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, matrix, true).also {
+                    if (it !== rawBmp) rawBmp.recycle()
+                }
+            } else {
+                rawBmp
+            }
+
+            FileOutputStream(dstFile).use { out ->
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+            finalBmp.recycle()
+            Uri.fromFile(dstFile)
+        } catch (_: Exception) {
+            srcUri
+        }
+    }
+
+    private fun readExifRotation(context: Context, uri: Uri): Int {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                    else -> 0
+                }
+            } ?: 0
+        } catch (_: Exception) {
+            0
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -197,7 +273,10 @@ object VideoEngine {
         }
 
         val sequence = EditedMediaItemSequence(editedItems)
-        val composition = Composition.Builder(sequence).build()
+        // Force audio track so mixed image (no audio) + video (with audio) sequences mux cleanly!
+        val composition = Composition.Builder(sequence)
+            .experimentalSetForceAudioTrack(true)
+            .build()
 
         val done = CompletableDeferred<Unit>()
         val mainHandler = Handler(Looper.getMainLooper())
@@ -216,7 +295,8 @@ object VideoEngine {
                         exportResult: ExportResult,
                         exportException: ExportException
                     ) {
-                        done.completeExceptionally(exportException)
+                        val detail = "${exportException.errorCodeName}: ${exportException.cause?.message ?: exportException.message}"
+                        done.completeExceptionally(RuntimeException(detail, exportException))
                     }
                 })
                 .build()

@@ -80,19 +80,30 @@ fun TripCutScreen() {
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var exportedVideos by remember { mutableStateOf<List<ExportedVideo>>(emptyList()) }
 
+    fun appendPickedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val videoExts = setOf("mp4", "mov", "m4v", "mkv", "webm", "avi", "3gp")
+        val mapped = uris.map { uri ->
+            val mime = context.contentResolver.getType(uri) ?: ""
+            val name = resolveFileName(context, uri)
+            val ext = name.substringAfterLast('.', "").lowercase()
+            val isVid = mime.startsWith("video/") || ext in videoExts
+            PickedMedia(uri = uri, name = name, isVideo = isVid)
+        }
+        pickedMedia = pickedMedia + mapped
+        errorMsg = null
+    }
+
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 500)
     ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) {
-            val mapped = uris.map { uri ->
-                val mime = context.contentResolver.getType(uri) ?: ""
-                val isVid = mime.startsWith("video/")
-                val name = resolveFileName(context, uri)
-                PickedMedia(uri = uri, name = name, isVideo = isVid)
-            }
-            pickedMedia = pickedMedia + mapped
-            errorMsg = null
-        }
+        appendPickedUris(uris)
+    }
+
+    val docPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        appendPickedUris(uris)
     }
 
     val photoCount = pickedMedia.count { !it.isVideo }
@@ -131,11 +142,15 @@ fun TripCutScreen() {
                 border = BorderStroke(1.dp, Color(0xFF27272A)),
                 shape = RoundedCornerShape(18.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("1. Select Trip Photos & Videos", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Button(
                         onClick = {
-                            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            try {
+                                mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            } catch (_: Exception) {
+                                docPicker.launch(arrayOf("image/*", "video/*"))
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -143,7 +158,14 @@ fun TripCutScreen() {
                     ) {
                         Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (pickedMedia.isEmpty()) "Pick Photos & Videos from Gallery" else "Add More Photos & Videos")
+                        Text(if (pickedMedia.isEmpty()) "Pick from Gallery" else "Add More from Gallery")
+                    }
+                    OutlinedButton(
+                        onClick = { docPicker.launch(arrayOf("image/*", "video/*")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Browse Files / Folders", fontSize = 12.sp, color = Color(0xFFFBBF24))
                     }
 
                     if (pickedMedia.isNotEmpty()) {
