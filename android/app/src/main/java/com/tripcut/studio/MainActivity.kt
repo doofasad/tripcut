@@ -80,14 +80,16 @@ fun TripCutScreen() {
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var exportedVideos by remember { mutableStateOf<List<ExportedVideo>>(emptyList()) }
 
-    fun appendPickedUris(uris: List<Uri>) {
+    fun appendPickedUris(source: String, uris: List<Uri>) {
+        DebugLogger.log("PICKER", "$source returned ${uris.size} URI(s)")
         if (uris.isEmpty()) return
         val videoExts = setOf("mp4", "mov", "m4v", "mkv", "webm", "avi", "3gp")
         val mapped = uris.map { uri ->
-            val mime = context.contentResolver.getType(uri) ?: ""
+            val mime = context.contentResolver.getType(uri) ?: "unknown"
             val name = resolveFileName(context, uri)
             val ext = name.substringAfterLast('.', "").lowercase()
             val isVid = mime.startsWith("video/") || ext in videoExts
+            DebugLogger.log("PICKER", "  item: name=$name mime=$mime isVideo=$isVid uri=$uri")
             PickedMedia(uri = uri, name = name, isVideo = isVid)
         }
         pickedMedia = pickedMedia + mapped
@@ -97,13 +99,13 @@ fun TripCutScreen() {
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 500)
     ) { uris: List<Uri> ->
-        appendPickedUris(uris)
+        appendPickedUris("PhotoPicker", uris)
     }
 
     val docPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
-        appendPickedUris(uris)
+        appendPickedUris("DocPicker", uris)
     }
 
     val photoCount = pickedMedia.count { !it.isVideo }
@@ -353,6 +355,7 @@ fun TripCutScreen() {
                                 onClick = {
                                     val uri = VideoEngine.saveVideoToGallery(context, out.file)
                                     val msg = if (uri != null) "Saved to Movies/TripCut!" else "Could not save to Gallery"
+                                    DebugLogger.log("GALLERY", "Save ${out.file.name} -> $uri")
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.weight(1f),
@@ -385,6 +388,51 @@ fun TripCutScreen() {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Debug Logs Console
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF111114)),
+                border = BorderStroke(1.dp, Color(0xFF27272A)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Debug Logs (${DebugLogger.entries.size})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFFFBBF24))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { DebugLogger.clear() }) {
+                                Text("Clear", fontSize = 11.sp, color = Color(0xFFA1A1AA))
+                            }
+                            Button(
+                                onClick = {
+                                    val ok = DebugLogger.copyToClipboard(context)
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "Logs copied to clipboard!" else "Copy failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Copy Logs", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Text(
+                        text = DebugLogger.entries.takeLast(35).joinToString("\n"),
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = Color(0xFFD4D4D8)
+                    )
                 }
             }
         }

@@ -66,13 +66,17 @@ object VideoEngine {
         val results = mutableListOf<ExportedVideo>()
 
         try {
+            DebugLogger.log("ENGINE", "Starting renderPack: ${media.size} items, style=${style.id}, smartCrop=$smartCrop, highQuality=$highQuality")
             // Pre-normalize photos (downscale <= 1920px + fix EXIF rotation) so Media3 GL never OOMs on 48MP photos
             onProgress(8, "Preparing ${media.size} photos & videos...")
             val preparedMedia = media.mapIndexed { idx, item ->
                 if (item.isVideo) {
+                    val dur = getVideoDurationMs(context, item.uri)
+                    DebugLogger.log("PREP", "Video[$idx] name=${item.name} durMs=$dur uri=${item.uri}")
                     item
                 } else {
                     val preparedUri = preparePhotoForMedia3(context, item.uri, File(cachePrepDir, "img_$idx.jpg"))
+                    DebugLogger.log("PREP", "Photo[$idx] name=${item.name} -> $preparedUri")
                     item.copy(uri = preparedUri)
                 }
             }
@@ -81,6 +85,7 @@ object VideoEngine {
             val reelItems = sampleItems(preparedMedia, 12)
             val reelFile = File(exportDir, "${slug}_instagram_reel_9x16.mp4")
             onProgress(18, "Rendering Instagram Reel (9:16)...")
+            DebugLogger.log("EXPORT", "Starting Reel 9:16 (${reelItems.size} items) -> ${reelFile.absolutePath}")
             exportSequence(
                 context = context,
                 items = reelItems,
@@ -92,6 +97,7 @@ object VideoEngine {
                 style = style,
                 smartCrop = smartCrop
             )
+            DebugLogger.log("EXPORT", "Finished Reel 9:16: ${reelFile.length()} bytes")
             results.add(
                 ExportedVideo(
                     id = "reel_1",
@@ -108,6 +114,7 @@ object VideoEngine {
             val shortItems = sampleItems(preparedMedia.reversed(), 14)
             val shortFile = File(exportDir, "${slug}_youtube_short_9x16.mp4")
             onProgress(50, "Rendering YouTube Short / TikTok (9:16)...")
+            DebugLogger.log("EXPORT", "Starting Short 9:16 (${shortItems.size} items) -> ${shortFile.absolutePath}")
             exportSequence(
                 context = context,
                 items = shortItems,
@@ -119,6 +126,7 @@ object VideoEngine {
                 style = style,
                 smartCrop = smartCrop
             )
+            DebugLogger.log("EXPORT", "Finished Short 9:16: ${shortFile.length()} bytes")
             results.add(
                 ExportedVideo(
                     id = "short_1",
@@ -135,6 +143,7 @@ object VideoEngine {
             val fullItems = sampleItems(preparedMedia, 45)
             val fullFile = File(exportDir, "${slug}_full_film_16x9.mp4")
             onProgress(76, "Rendering Full-Size Trip Film (16:9)...")
+            DebugLogger.log("EXPORT", "Starting Full Film 16:9 (${fullItems.size} items) -> ${fullFile.absolutePath}")
             exportSequence(
                 context = context,
                 items = fullItems,
@@ -146,6 +155,7 @@ object VideoEngine {
                 style = style,
                 smartCrop = smartCrop
             )
+            DebugLogger.log("EXPORT", "Finished Full Film 16:9: ${fullFile.length()} bytes")
             results.add(
                 ExportedVideo(
                     id = "full_1",
@@ -160,6 +170,9 @@ object VideoEngine {
 
             onProgress(100, "Done! ${results.size} edited videos ready.")
             results
+        } catch (t: Throwable) {
+            DebugLogger.error("ENGINE", "renderPack failed: ${t.message}", t)
+            throw t
         } finally {
             cachePrepDir.deleteRecursively()
         }
@@ -179,7 +192,10 @@ object VideoEngine {
             val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
             val rawBmp = context.contentResolver.openInputStream(srcUri)?.use {
                 BitmapFactory.decodeStream(it, null, opts)
-            } ?: return srcUri
+            } ?: run {
+                DebugLogger.error("PREP", "BitmapFactory returned null for $srcUri")
+                return srcUri
+            }
 
             val rotation = readExifRotation(context, srcUri)
             val finalBmp = if (rotation != 0) {
@@ -196,7 +212,8 @@ object VideoEngine {
             }
             finalBmp.recycle()
             Uri.fromFile(dstFile)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            DebugLogger.error("PREP", "preparePhotoForMedia3 failed for $srcUri", e)
             srcUri
         }
     }
