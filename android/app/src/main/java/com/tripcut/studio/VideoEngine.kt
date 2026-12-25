@@ -65,6 +65,10 @@ object VideoEngine {
 
         val results = mutableListOf<ExportedVideo>()
 
+        val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "TripCut:RenderLock")
+        wakeLock.acquire(15 * 60 * 1000L)
+
         try {
             DebugLogger.log("ENGINE", "Starting renderPack: ${media.size} items, style=${style.id}, smartCrop=$smartCrop, highQuality=$highQuality")
             // Pre-normalize photos (downscale <= 1920px + fix EXIF rotation) so Media3 GL never OOMs on 48MP photos
@@ -175,6 +179,9 @@ object VideoEngine {
             throw t
         } finally {
             cachePrepDir.deleteRecursively()
+            if (wakeLock.isHeld) {
+                wakeLock.release()
+            }
         }
     }
 

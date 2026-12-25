@@ -1,7 +1,10 @@
-"""End-to-end TripCut job orchestration: analyze, sequence, render pack, and zip."""
+"""End-to-end TripCut job orchestration: analyze, persist state, render pack, posters & zip."""
 
 from __future__ import annotations
 
+import json
+import re
+import time
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -13,7 +16,7 @@ from .analyzer import (
     analyze_media_folder,
     build_sequence_for_target,
 )
-from .renderer import RenderOutput, assemble_video
+from .renderer import RenderOutput, assemble_video, generate_poster_frame
 from .styles import STYLES
 
 
@@ -24,18 +27,49 @@ class JobState:
     style_id: str
     framing: str
     quality: str
-    status: str = "queued"  # queued, analyzing, rendering, completed, failed
+    status: str = "queued"  # queued, analyzing, rendering, completed, cancelled, failed
     progress: int = 0
     message: str = "Waiting to start..."
+    eta_seconds: Optional[int] = None
     total_files: int = 0
     analyzed_photos: int = 0
     analyzed_videos: int = 0
+    skipped_files: List[str] = field(default_factory=list)
     outputs: List[dict] = field(default_factory=list)
     zip_filename: Optional[str] = None
     error: Optional[str] = None
+    cancel_requested: bool = False
 
 
 JOBS: Dict[str, JobState] = {}
+
+
+def _slugify(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+    return slug[:32] or "tripcut"
+
+
+def save_job_state(job: JobState, output_dir: Path) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    tmp = output_dir / "job.json.tmp"
+    target = output_dir / "job.json"
+    tmp.write_text(json.dumps(asdict(job), indent=2), encoding="utf-8")
+    tmp.replace(target)
+
+
+def load_job_state(job_id: str, outputs_root: Path) -> Optional[JobState]:
+    if job_id in JOBS:
+        return JOBS[job_id]
+    job_file = outputs_root / job_id / "job.json"
+    if not job_file.exists():
+        return None
+    try:
+        data = json.loads(job_file.read_text(encoding="utf-8"))
+        job = JobState(**data)
+        JOBS[job_id] = job
+        return job
+    except Exception:
+        return None
 
 
 def run_tripcut_job(
@@ -49,8 +83,9 @@ def run_tripcut_job(
 ) -> None:
     job = JOBS[job_id]
     style = STYLES.get(style_id, STYLES["vlog"])
+    slug = _slugify(trip_title)
+    t_start = time.monotonic()
 
-    # Resolution dimensions
     if quality == "720p":
         vert_w, vert_h = 720, 1280
         land_w, land_h = 1280, 720
@@ -62,34 +97,43 @@ def run_tripcut_job(
     work_dir.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    def persist() -> None:
+        save_job_state(job, output_dir)
+
+    def is_cancelled() -> bool:
+        return job.cancel_requested
+
     try:
         job.status = "analyzing"
-        job.progress = 8
+        job.progress = 6
         job.message = "Inspecting photos & videos (EXIF dates, resolution, highlights)..."
+        persist()
 
         all_files = [p for p in sorted(upload_dir.iterdir()) if p.is_file()]
         music_files = [p for p in all_files if p.suffix.lower() in AUDIO_EXTENSIONS]
         music_path = music_files[0] if music_files else None
 
         items: List[MediaItem] = analyze_media_folder(all_files)
+        accepted_paths = {m.path for m in items} | set(music_files)
+        job.skipped_files = [p.name for p in all_files if p not in accepted_paths]
+
         if not items:
             raise ValueError("No valid photos or videos were found in your upload.")
 
         job.analyzed_photos = sum(1 for m in items if m.media_type == "photo")
         job.analyzed_videos = sum(1 for m in items if m.media_type == "video")
-        job.progress = 20
+        job.progress = 15
         job.message = (
             f"Analyzed {job.analyzed_photos} photos & {job.analyzed_videos} videos. "
-            f"Curating {style.name} edits..."
+            f"Sequencing {style.name}..."
         )
         job.status = "rendering"
+        persist()
 
         rendered: List[RenderOutput] = []
 
-        def update_msg(msg: str) -> None:
-            job.message = msg
-
-        # 1. Instagram Reel (9:16) - Top curated highlights (~25-35s)
+        # Plan all targets up front so we can report accurate clip-by-clip progress & ETA
+        targets = []
         reel_plan = build_sequence_for_target(
             items=items,
             max_clips=12,
@@ -100,39 +144,22 @@ def run_tripcut_job(
             prefer_high_score=True,
             target_total_seconds=32.0,
         )
-        reel_path = output_dir / "01_instagram_reel_9x16.mp4"
-        job.progress = 30
-        reel_dur = assemble_video(
-            clip_plans=reel_plan,
-            out_path=reel_path,
-            work_dir=work_dir,
-            target_w=vert_w,
-            target_h=vert_h,
-            style=style,
-            framing=framing,
-            title=trip_title,
-            subtitle=f"{style.name} · Highlight Reel",
-            music_path=music_path,
-            progress_cb=update_msg,
-        )
-        rendered.append(
-            RenderOutput(
-                id="reel_1",
-                title="Highlight Reel",
-                category="reel",
-                platform_label="Instagram Reels (9:16)",
-                aspect_ratio="9:16",
-                width=vert_w,
-                height=vert_h,
-                duration=reel_dur,
-                filename=reel_path.name,
-                file_path=reel_path,
-                file_size_bytes=reel_path.stat().st_size,
-                clip_count=len(reel_plan),
+        targets.append(
+            (
+                "reel_1",
+                "Highlight Reel",
+                "reel",
+                "Instagram Reels (9:16)",
+                "9:16",
+                vert_w,
+                vert_h,
+                f"{slug}_instagram_reel_9x16.mp4",
+                f"{style.name} · Highlight Reel",
+                reel_plan,
+                False,
             )
         )
 
-        # 2. YouTube Short / TikTok Rapid Montage (9:16) - Fast punchy cuts (~18-24s)
         short_plan = build_sequence_for_target(
             items=items,
             max_clips=14,
@@ -143,39 +170,22 @@ def run_tripcut_job(
             prefer_high_score=True,
             target_total_seconds=22.0,
         )
-        short_path = output_dir / "02_youtube_short_tiktok_9x16.mp4"
-        job.progress = 52
-        short_dur = assemble_video(
-            clip_plans=short_plan,
-            out_path=short_path,
-            work_dir=work_dir,
-            target_w=vert_w,
-            target_h=vert_h,
-            style=style,
-            framing=framing,
-            title=trip_title,
-            subtitle="Quick Montage · Shorts & TikTok",
-            music_path=music_path,
-            progress_cb=update_msg,
-        )
-        rendered.append(
-            RenderOutput(
-                id="short_1",
-                title="Rapid Montage Short",
-                category="short",
-                platform_label="YouTube Shorts / TikTok (9:16)",
-                aspect_ratio="9:16",
-                width=vert_w,
-                height=vert_h,
-                duration=short_dur,
-                filename=short_path.name,
-                file_path=short_path,
-                file_size_bytes=short_path.stat().st_size,
-                clip_count=len(short_plan),
+        targets.append(
+            (
+                "short_1",
+                "Rapid Montage Short",
+                "short",
+                "YouTube Shorts / TikTok (9:16)",
+                "9:16",
+                vert_w,
+                vert_h,
+                f"{slug}_youtube_short_9x16.mp4",
+                "Quick Montage · Shorts & TikTok",
+                short_plan,
+                False,
             )
         )
 
-        # 3. Extra Story Short (9:16) if enough media (>= 6 items)
         if len(items) >= 6:
             second_half = items[len(items) // 2 :]
             story_plan = build_sequence_for_target(
@@ -188,39 +198,22 @@ def run_tripcut_job(
                 prefer_high_score=False,
                 target_total_seconds=28.0,
             )
-            story_path = output_dir / "03_story_short_part2_9x16.mp4"
-            job.progress = 68
-            story_dur = assemble_video(
-                clip_plans=story_plan,
-                out_path=story_path,
-                work_dir=work_dir,
-                target_w=vert_w,
-                target_h=vert_h,
-                style=style,
-                framing=framing,
-                title=f"{trip_title} · Part II",
-                subtitle="Best Moments · Vertical Story",
-                music_path=music_path,
-                progress_cb=update_msg,
-            )
-            rendered.append(
-                RenderOutput(
-                    id="short_2",
-                    title="Trip Story Short (Part II)",
-                    category="short",
-                    platform_label="Reels / Shorts / TikTok (9:16)",
-                    aspect_ratio="9:16",
-                    width=vert_w,
-                    height=vert_h,
-                    duration=story_dur,
-                    filename=story_path.name,
-                    file_path=story_path,
-                    file_size_bytes=story_path.stat().st_size,
-                    clip_count=len(story_plan),
+            targets.append(
+                (
+                    "short_2",
+                    "Trip Story Short (Part II)",
+                    "short",
+                    "Reels / Shorts / TikTok (9:16)",
+                    "9:16",
+                    vert_w,
+                    vert_h,
+                    f"{slug}_story_short_part2_9x16.mp4",
+                    "Best Moments · Vertical Story",
+                    story_plan,
+                    False,
                 )
             )
 
-        # 4. Full-Size Trip Film (16:9) - Chronological full journey
         full_plan = build_sequence_for_target(
             items=items,
             max_clips=45,
@@ -231,42 +224,98 @@ def run_tripcut_job(
             prefer_high_score=False,
             target_total_seconds=None,
         )
-        full_path = output_dir / "04_full_trip_film_16x9.mp4"
-        job.progress = 80
-        full_dur = assemble_video(
-            clip_plans=full_plan,
-            out_path=full_path,
-            work_dir=work_dir,
-            target_w=land_w,
-            target_h=land_h,
-            style=style,
-            framing=framing,
-            title=trip_title,
-            subtitle=f"{style.name} · Full Travel Film",
-            music_path=music_path,
-            progress_cb=update_msg,
-        )
-        rendered.append(
-            RenderOutput(
-                id="full_1",
-                title="Full-Size Trip Film",
-                category="full",
-                platform_label="YouTube / Full HD (16:9)",
-                aspect_ratio="16:9",
-                width=land_w,
-                height=land_h,
-                duration=full_dur,
-                filename=full_path.name,
-                file_path=full_path,
-                file_size_bytes=full_path.stat().st_size,
-                clip_count=len(full_plan),
+        targets.append(
+            (
+                "full_1",
+                "Full-Size Trip Film",
+                "full",
+                "YouTube / Full HD (16:9)",
+                "16:9",
+                land_w,
+                land_h,
+                f"{slug}_full_film_16x9.mp4",
+                f"{style.name} · Full Travel Film",
+                full_plan,
+                True,  # Draw day/chapter cards on full film
             )
         )
 
-        # 5. Bundle all rendered videos into a single ZIP archive
-        job.progress = 95
-        job.message = "Packaging all videos into download bundle..."
-        zip_name = "tripcut_export_pack.zip"
+        total_clips_all = max(1, sum(len(t[9]) for t in targets))
+        clips_done_before = 0
+
+        for (
+            out_id,
+            out_title,
+            category,
+            platform_label,
+            aspect,
+            tw,
+            th,
+            filename,
+            subtitle,
+            plan,
+            draw_chapters,
+        ) in targets:
+            if is_cancelled():
+                raise InterruptedError("Job cancelled by user")
+
+            out_path = output_dir / filename
+            poster_name = f"{out_path.stem}_poster.jpg"
+            poster_path = output_dir / poster_name
+
+            def on_clip_progress(c_idx: int, c_total: int, msg: str) -> None:
+                done_now = clips_done_before + c_idx
+                pct = 15 + int((done_now / total_clips_all) * 78)
+                elapsed = time.monotonic() - t_start
+                if done_now >= 2:
+                    rate = elapsed / done_now
+                    job.eta_seconds = max(1, int((total_clips_all - done_now) * rate))
+                job.progress = min(94, pct)
+                job.message = f"{out_title}: clip {c_idx}/{c_total}"
+                persist()
+
+            dur = assemble_video(
+                clip_plans=plan,
+                out_path=out_path,
+                work_dir=work_dir,
+                target_w=tw,
+                target_h=th,
+                style=style,
+                framing=framing,
+                title=trip_title,
+                subtitle=subtitle,
+                music_path=music_path,
+                draw_chapters=draw_chapters,
+                progress_cb=on_clip_progress,
+                cancel_check=is_cancelled,
+            )
+            generate_poster_frame(out_path, poster_path, dur)
+            clips_done_before += len(plan)
+
+            rendered.append(
+                RenderOutput(
+                    id=out_id,
+                    title=out_title,
+                    category=category,
+                    platform_label=platform_label,
+                    aspect_ratio=aspect,
+                    width=tw,
+                    height=th,
+                    duration=dur,
+                    filename=out_path.name,
+                    poster_filename=poster_name,
+                    file_path=out_path,
+                    file_size_bytes=out_path.stat().st_size,
+                    clip_count=len(plan),
+                )
+            )
+
+        job.progress = 96
+        job.eta_seconds = 2
+        job.message = "Packaging download bundle..."
+        persist()
+
+        zip_name = f"{slug}_export_pack.zip"
         zip_path = output_dir / zip_name
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for r in rendered:
@@ -286,15 +335,25 @@ def run_tripcut_job(
                 "file_size_bytes": r.file_size_bytes,
                 "clip_count": r.clip_count,
                 "download_url": f"/api/jobs/{job_id}/files/{r.filename}",
+                "poster_url": f"/api/jobs/{job_id}/files/{r.poster_filename}",
             }
             for r in rendered
         ]
         job.zip_filename = zip_name
         job.progress = 100
+        job.eta_seconds = 0
         job.status = "completed"
-        job.message = f"Done! Created {len(rendered)} edited videos ready for social upload."
+        job.message = f"Done! Created {len(rendered)} edited videos."
+        persist()
 
+    except InterruptedError:
+        job.status = "cancelled"
+        job.eta_seconds = None
+        job.message = "Render cancelled."
+        persist()
     except Exception as exc:
         job.status = "failed"
+        job.eta_seconds = None
         job.error = str(exc)
         job.message = f"Render failed: {exc}"
+        persist()

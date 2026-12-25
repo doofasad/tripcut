@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DebugLogger.init(applicationContext)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -102,6 +103,29 @@ fun TripCutScreen() {
         }
         pickedMedia = pickedMedia + mapped
         errorMsg = null
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        DebugLogger.log("PERM", "Permissions result: $grants")
+    }
+
+    LaunchedEffect(Unit) {
+        val perms = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                android.Manifest.permission.READ_MEDIA_IMAGES,
+                android.Manifest.permission.READ_MEDIA_VIDEO
+            )
+        } else if (android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.P) {
+            arrayOf(
+                android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            )
+        } else {
+            arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        permLauncher.launch(perms)
     }
 
     val mediaPicker = rememberLauncherForActivityResult(
@@ -404,6 +428,20 @@ fun TripCutScreen() {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { DebugLogger.clear() }, modifier = Modifier.size(30.dp)) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Clear logs", tint = Color(0xFFA1A1AA), modifier = Modifier.size(16.dp))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val savedPath = DebugLogger.saveLogToDownloads(context)
+                                    Toast.makeText(
+                                        context,
+                                        if (savedPath != null) "💾 Saved: $savedPath" else "❌ Save failed",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("💾 .txt", fontSize = 11.sp, color = Color(0xFFFBBF24))
                             }
                             Button(
                                 onClick = {

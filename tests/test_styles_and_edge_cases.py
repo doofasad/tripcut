@@ -172,3 +172,54 @@ def test_custom_music_and_error_handling(tmp_path: Path) -> None:
     assert job_data["status"] == "completed", job_data.get("error")
     assert job_data["analyzed_photos"] == 2
     assert len(job_data["outputs"]) == 3  # reel, short, full (since < 6 items)
+
+    # Verify poster frame URLs return valid JPEG
+    for out in job_data["outputs"]:
+        poster_res = client.get(out["poster_url"])
+        assert poster_res.status_code == 200
+        assert poster_res.headers["content-type"] == "image/jpeg"
+
+    # Simulate server restart: clear in-memory JOBS and verify disk persistence recovers it
+    from backend.pipeline import JOBS
+
+    JOBS.clear()
+    recovered = client.get(f"/api/jobs/{job_id}")
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "completed"
+    assert len(recovered.json()["outputs"]) == 3
+
+
+def test_heic_devanagari_long_title_and_chunked_xfade(tmp_path: Path) -> None:
+    """Verify HEIC decoding, Devanagari + long wrapped titles, and chunked xfade (>12 clips)."""
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+
+    heic_path = tmp_path / "iphone_trip.heic"
+    img = Image.new("RGB", (800, 600), color=(45, 110, 165))
+    img.save(heic_path, format="HEIF")
+
+    items = analyze_media_folder([heic_path])
+    assert len(items) == 1
+    assert items[0].media_type == "photo"
+
+    from backend.analyzer import ClipPlan
+
+    # 14 clips triggers chunked xfade (>12) and draws Hindi/Devanagari long wrapped title
+    plans = [ClipPlan(item=items[0], start_time=0.0, duration=0.9, motion="zoom_in") for _ in range(14)]
+    out_mp4 = tmp_path / "hindi_chunked.mp4"
+    dur = assemble_video(
+        clip_plans=plans,
+        out_path=out_mp4,
+        work_dir=tmp_path / "work_hindi",
+        target_w=360,
+        target_h=640,
+        style=STYLES["cinematic"],
+        framing="fit_blur",
+        title="जयपुर से उदयपुर की एक बहुत ही लंबी और शानदार रोड ट्रिप यात्रा 2026",
+        subtitle="Cinematic Film · Day 1",
+        draw_chapters=True,
+    )
+    assert out_mp4.exists() and out_mp4.stat().st_size > 15_000
+    assert dur > 6.0
+

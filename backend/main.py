@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .pipeline import JOBS, JobState, run_tripcut_job
+from .pipeline import JOBS, JobState, load_job_state, run_tripcut_job, save_job_state
 from .styles import STYLES, list_styles_payload
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -31,7 +31,7 @@ EXECUTOR = ThreadPoolExecutor(max_workers=2)
 app = FastAPI(
     title="TripCut Studio API",
     description="Turn hundreds of trip photos & videos into stylized Reels, Shorts, and Full Films.",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -75,13 +75,15 @@ def create_job(req: CreateJobRequest) -> dict:
     )
     JOBS[job_id] = job
     (UPLOADS_ROOT / job_id).mkdir(parents=True, exist_ok=True)
-    (OUTPUTS_ROOT / job_id).mkdir(parents=True, exist_ok=True)
+    out_dir = OUTPUTS_ROOT / job_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    save_job_state(job, out_dir)
     return {"job_id": job_id, "job": job.__dict__}
 
 
 @app.post("/api/jobs/{job_id}/upload")
 async def upload_media_batch(job_id: str, files: List[UploadFile] = File(...)) -> dict:
-    job = JOBS.get(job_id)
+    job = load_job_state(job_id, OUTPUTS_ROOT)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
@@ -94,7 +96,6 @@ async def upload_media_batch(job_id: str, files: List[UploadFile] = File(...)) -
             continue
         safe_name = Path(uf.filename).name
         dest = job_upload_dir / safe_name
-        # Avoid overwriting files with identical names from different folders
         if dest.exists():
             stem = dest.stem
             suffix = dest.suffix
@@ -106,6 +107,7 @@ async def upload_media_batch(job_id: str, files: List[UploadFile] = File(...)) -
         saved_count += 1
 
     job.total_files += saved_count
+    save_job_state(job, OUTPUTS_ROOT / job_id)
     return {"job_id": job_id, "uploaded_in_batch": saved_count, "total_files": job.total_files}
 
 
@@ -117,7 +119,7 @@ def start_job(
     framing: str = Form("fit_blur"),
     quality: str = Form("1080p"),
 ) -> dict:
-    job = JOBS.get(job_id)
+    job = load_job_state(job_id, OUTPUTS_ROOT)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.status in ("analyzing", "rendering"):
@@ -129,7 +131,9 @@ def start_job(
     job.quality = quality if quality in ("1080p", "720p") else job.quality
     job.status = "queued"
     job.progress = 2
+    job.cancel_requested = False
     job.message = "Queued for processing..."
+    save_job_state(job, OUTPUTS_ROOT / job_id)
 
     EXECUTOR.submit(
         run_tripcut_job,
@@ -144,9 +148,20 @@ def start_job(
     return {"job_id": job_id, "status": job.status}
 
 
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str) -> dict:
+    job = load_job_state(job_id, OUTPUTS_ROOT)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    job.cancel_requested = True
+    job.message = "Cancelling after current clip..."
+    save_job_state(job, OUTPUTS_ROOT / job_id)
+    return {"job_id": job_id, "cancel_requested": True}
+
+
 @app.get("/api/jobs/{job_id}")
 def get_job_status(job_id: str) -> dict:
-    job = JOBS.get(job_id)
+    job = load_job_state(job_id, OUTPUTS_ROOT)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     payload = dict(job.__dict__)
@@ -161,7 +176,12 @@ def download_output_file(job_id: str, filename: str) -> FileResponse:
     target = OUTPUTS_ROOT / job_id / safe_name
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
-    media_type = "application/zip" if safe_name.endswith(".zip") else "video/mp4"
+    if safe_name.endswith(".zip"):
+        media_type = "application/zip"
+    elif safe_name.endswith(".jpg") or safe_name.endswith(".jpeg"):
+        media_type = "image/jpeg"
+    else:
+        media_type = "video/mp4"
     return FileResponse(path=target, media_type=media_type, filename=safe_name)
 
 
