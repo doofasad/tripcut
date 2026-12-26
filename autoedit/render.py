@@ -281,6 +281,29 @@ def scale_piece(src: Path, dur: float, out: Path, w: int = 540, h: int = 960) ->
     return _dur(out) or dur
 
 
+_LABEL_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+
+def _fit_label(name: str, cell_w: float, max_size: int = 19, min_size: int = 12) -> tuple:
+    """A whole name that fits the cell: two words, then one, shrinking to fit.
+
+    Never chops a word in half: a shorter name is used instead.
+    """
+    from PIL import ImageFont
+
+    words = name.split()
+    for count in (2, 1):
+        candidate = " ".join(words[:count])
+        for size in range(max_size, min_size - 1, -1):
+            try:
+                font = ImageFont.truetype(_LABEL_FONT, size)
+            except Exception:
+                return candidate, max_size
+            if font.getlength(candidate) <= cell_w - 14:
+                return candidate, size
+    return " ".join(words[:1]), min_size
+
+
 def build_chrome_ass(beats: Sequence[tuple], total: float, title: str, out: Path,
                      w: int = W, h: int = H) -> None:
     """Title strip, segmented beat rail with the current beat lit, and elapsed time.
@@ -335,7 +358,7 @@ def build_chrome_ass(beats: Sequence[tuple], total: float, title: str, out: Path
     for i, (_name, start, stop) in enumerate(beats):
         lines.append(
             f"Dialogue: 1,{_ass_time(start)},{_ass_time(stop)},Chrome,,0,0,0,,"
-            f"{origin}\\p1\\c{ACCENT_ASS}\\alpha&H86&}}{cell(*edges[i])}{{\\p0}}"
+            f"{origin}\\p1\\c&H4E4444&}}{cell(*edges[i])}{{\\p0}}"
         )
         x0, x1 = edges[i]
         lines.append(
@@ -347,10 +370,10 @@ def build_chrome_ass(beats: Sequence[tuple], total: float, title: str, out: Path
 
     for (name, _s, _e), (a, b) in zip(beats, edges):
         width = max(24.0, b - a - 3)
-        label = _ass_escape(name[: max(3, int(width / 10.5))])
+        label, size = _fit_label(name, width)
         lines.append(
             f"Dialogue: 2,{_ass_time(0)},{end},Beat,,0,0,0,,"
-            f"{{\\pos({a + 8:.0f},{rail_y + 16})}}{label}"
+            f"{{\\pos({a + 8:.0f},{rail_y + 17})\\fs{size}}}{_ass_escape(label)}"
         )
 
     t = 0

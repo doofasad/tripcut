@@ -63,7 +63,7 @@ def _beat_name(seg: Segment | None) -> str:
     return " ".join(words[:2]) or "CUT"
 
 
-def _beats(part_info: List[tuple], max_beats: int = 8) -> List[tuple]:
+def _beats(part_info: List[tuple], max_beats: int = 6) -> List[tuple]:
     """Group the cut's own segments into at most eight rail beats, in order."""
     spans: List[tuple] = []
     clock = 0.0

@@ -105,3 +105,15 @@ def test_cues_carry_word_timings():
     cue = caption_cues([seg], [0.0])[0]
     assert [w[0] for w in cue.words] == ["ONE", "TWO", "THREE"]
     assert cue.words[0][1] == 0.0 and cue.words[-1][2] > 0.8
+
+
+def test_beat_labels_fit_whole_never_chopped():
+    from autoedit.render import _fit_label
+
+    for name in ("NOBODY SPOKE", "THE SECOND", "TWO DAYS", "BASICALLY"):
+        label, size = _fit_label(name, 150)
+        assert label == name                      # a whole name, not a slice
+        assert 12 <= size <= 19
+    narrow, _ = _fit_label("NOBODY SPOKE", 60)     # too narrow for two words
+    assert narrow == "NOBODY"                     # falls back to one whole word
+    assert "SPO" not in narrow
