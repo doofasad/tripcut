@@ -56,6 +56,29 @@ def dedupe(segments: List[Segment], threshold: float = 0.75) -> List[Segment]:
     return kept
 
 
+def _beat_name(seg: Segment | None) -> str:
+    if seg is None:
+        return "STILL"
+    words = [w.strip(".,!?;:\"").upper() for w in seg.text.split() if w.strip(".,!?;:\"")]
+    return " ".join(words[:2]) or "CUT"
+
+
+def _beats(part_info: List[tuple], max_beats: int = 8) -> List[tuple]:
+    """Group the cut's own segments into at most eight rail beats, in order."""
+    spans: List[tuple] = []
+    clock = 0.0
+    for _piece, seg, dur, offset in part_info:
+        spans.append((_beat_name(seg), offset, offset + dur))
+    if not spans:
+        return []
+    per = max(1, int(-(-len(spans) // max_beats)))     # ceil division
+    beats: List[tuple] = []
+    for i in range(0, len(spans), per):
+        chunk = spans[i:i + per]
+        beats.append((chunk[0][0], chunk[0][1], chunk[-1][2]))
+    return beats[:max_beats]
+
+
 def _spans(reel: List[Segment]) -> List[tuple]:
     """The uncut range each source contributes, in reel order: what the raw panel shows."""
     order: List[str] = []
@@ -86,6 +109,7 @@ def build_reel(
     reel_work = work / f"reel_{idx:02d}"
     reel_work.mkdir(parents=True, exist_ok=True)
     parts: List[Path] = []
+    part_info: List[tuple] = []     # (cut piece, segment or None for a still, duration)
     timeline: List[tuple] = []      # ("speech", segment, offset) / ("photo", path, offset)
     clock = 0.0
 
@@ -98,12 +122,14 @@ def build_reel(
             Path(seg.source), seg.start, seg.end, part, has_audio=True
         )
         parts.append(part)
+        part_info.append((part, seg, dur, clock))
         timeline.append(("speech", seg, clock))
         clock += dur
         if photos and photo_every and i > 0 and i % photo_every == 0 and photo_i < len(photos):
             shot = reel_work / f"part_{len(parts):03d}.mp4"
             pdur = render.normalize_photo(photos[photo_i], 1.7, shot, zoom_in=(photo_i % 2 == 0))
             parts.append(shot)
+            part_info.append((shot, None, pdur, clock))
             clock += pdur
             photo_i += 1
 
@@ -137,11 +163,25 @@ def build_reel(
     if side_by_side:
         raw_file = reel_work / "raw_panel.mp4"
         render.raw_panel(_spans(reel), raw_file, reel_work)
+
+        reveal_file = reel_work / "reveal_panel.mp4"
+        pieces = []
+        for k, (piece, seg, piece_dur, off) in enumerate(part_info):
+            rv = reel_work / f"rv_{k:03d}.mp4"
+            if seg is not None:
+                render.reveal_piece(out_file, off, piece_dur, Path(seg.source), seg.start, rv)
+            else:
+                render.scale_piece(piece, piece_dur, rv)
+            pieces.append(rv)
+        render.concat(pieces, reveal_file, reel_work)
+
+        chrome = work / "chrome.ass"
+        render.build_chrome_ass(_beats(part_info), total, f"REEL {idx:02d}  ·  {hook}", chrome)
         labels = work / "compare_labels.png"
         if not labels.exists():
             render.compare_labels(labels)
         compare_file = out_dir / f"reel_{idx:02d}_before_after.mp4"
-        render.compose_compare(raw_file, out_file, labels, compare_file)
+        render.compose_compare(raw_file, reveal_file, labels, compare_file, chrome=chrome)
 
     return {
         "checks": report,

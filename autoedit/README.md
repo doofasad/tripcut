@@ -50,6 +50,12 @@ and dead air left in), the finished cut on the right, labelled, one vertical
 video. The raw panel covers the same source spans the reel was cut from, so the
 difference on screen is only the edit.
 
+The comparison carries its own chrome: a title strip at the top, a segmented beat
+rail underneath with the cut's own segment names and the current beat lit, and an
+elapsed / total clock. Each segment reveals itself: the right panel opens on the
+raw frame of that segment and dissolves into the composite, so the before-to-after
+change is shown per cut rather than as one flat two-up for the whole run.
+
 ## Knobs
 
 | flag | meaning |
