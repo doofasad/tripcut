@@ -56,6 +56,20 @@ def dedupe(segments: List[Segment], threshold: float = 0.75) -> List[Segment]:
     return kept
 
 
+def _spans(reel: List[Segment]) -> List[tuple]:
+    """The uncut range each source contributes, in reel order: what the raw panel shows."""
+    order: List[str] = []
+    bounds: dict = {}
+    for seg in reel:
+        if seg.source not in bounds:
+            order.append(seg.source)
+            bounds[seg.source] = [seg.start, seg.end]
+        else:
+            bounds[seg.source][0] = min(bounds[seg.source][0], seg.start)
+            bounds[seg.source][1] = max(bounds[seg.source][1], seg.end)
+    return [(src, bounds[src][0], bounds[src][1]) for src in order]
+
+
 def build_reel(
     idx: int,
     reel: List[Segment],
@@ -64,6 +78,8 @@ def build_reel(
     work: Path,
     music: Path | None,
     crf: int,
+    caption_style: str = "plain",
+    side_by_side: bool = False,
     photos_per_reel: int = 2,
 ) -> dict:
     """Render one reel: cut the kept speech, interleave b-roll, caption, mix."""
@@ -100,7 +116,10 @@ def build_reel(
     hook_end = min(2.2, max(0.9, reel[0].duration - 0.05))
 
     ass = reel_work / "captions.ass"
-    render.build_ass(cues, hook, hook_end, ass)
+    if caption_style == "trail":
+        render.build_ass_trail(cues, hook, hook_end, ass)
+    else:
+        render.build_ass(cues, hook, hook_end, ass)
     scrim = work / "scrim.png"
     if not scrim.exists():
         render.make_scrim(scrim)
@@ -114,8 +133,19 @@ def build_reel(
     dur = render.finish(joined, ass, scrim, music, out_file, total, crf=crf)
     report = checks.check_reel(out_file, cues, offsets)
 
+    compare_file = None
+    if side_by_side:
+        raw_file = reel_work / "raw_panel.mp4"
+        render.raw_panel(_spans(reel), raw_file, reel_work)
+        labels = work / "compare_labels.png"
+        if not labels.exists():
+            render.compare_labels(labels)
+        compare_file = out_dir / f"reel_{idx:02d}_before_after.mp4"
+        render.compose_compare(raw_file, out_file, labels, compare_file)
+
     return {
         "checks": report,
+        "compare": str(compare_file) if compare_file else None,
         "reel": out_file.name,
         "path": str(out_file),
         "duration": dur,
@@ -138,6 +168,11 @@ def main(argv: List[str] | None = None) -> int:
     ap.add_argument("--music", default=None, help="optional music file to use as the bed")
     ap.add_argument("--crf", type=int, default=19, help="x264 quality, lower is better")
     ap.add_argument("--no-photos", action="store_true", help="ignore stills in the input")
+    ap.add_argument("--caption-style", choices=["plain", "trail"], default="plain",
+                    help="plain: one line, one accent keyword. trail: spoken words dimmed, "
+                         "current word white in a box")
+    ap.add_argument("--side-by-side", action="store_true",
+                    help="also render a before/after video: raw clip beside the auto cut")
     ap.add_argument("--keep-work", action="store_true", help="keep intermediate clips")
     args = ap.parse_args(argv)
 
@@ -198,9 +233,14 @@ def main(argv: List[str] | None = None) -> int:
 
     for i, reel in enumerate(reels, start=1):
         log(f"rendering reel {i}/{len(reels)} ({len(reel)} lines, {reel_duration(reel):.1f}s of speech)")
-        entry = build_reel(i, reel, photos, out_dir, work, music, args.crf)
+        entry = build_reel(
+            i, reel, photos, out_dir, work, music, args.crf,
+            caption_style=args.caption_style, side_by_side=args.side_by_side,
+        )
         manifest["reels"].append(entry)
         log(f"  -> {entry['path']}  {entry['duration']:.1f}s  hook: {entry['hook']}")
+        if entry.get("compare"):
+            log(f"     before/after: {entry['compare']}")
         if entry["checks"]["ok"]:
             log("     self-check: clean")
         else:

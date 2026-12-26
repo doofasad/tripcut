@@ -80,3 +80,28 @@ def test_hook_line_does_not_end_on_a_connective():
          _w("the", 1.8, 1.9), _w("morning.", 1.95, 2.4)], source="a.mp4")[0]
     hook = hook_line(seg)
     assert hook == "SO WE LEFT MANALI AT FOUR"
+
+
+def test_word_trail_captions_box_exactly_one_word(tmp_path):
+    from autoedit.edl import Cue
+    from autoedit.render import build_ass_trail
+
+    words = [("MOMENT", 0.0, 0.4), ("JUST", 0.4, 0.7), ("PAST", 0.7, 1.1)]
+    cue = Cue(start=0.0, end=1.1, text="MOMENT JUST PAST", emphasis=0, words=words)
+    out = tmp_path / "c.ass"
+    build_ass_trail([cue], "", 0.0, out)
+    lines = [ln for ln in out.read_text().splitlines() if ln.startswith("Dialogue:")]
+    assert len(lines) == 3                       # one event per spoken word
+    for ln in lines:
+        assert ln.count("\\bord16") == 1          # exactly one word sits in the box
+        assert ln.count("\\c&H008C8C8C&") == 2    # the other two are dimmed
+    starts = [ln.split(",")[1] for ln in lines]
+    assert starts == sorted(starts)
+
+
+def test_cues_carry_word_timings():
+    words = [_w("One", 0.0, 0.3), _w("two", 0.32, 0.6), _w("three", 0.62, 0.9)]
+    seg = build_segments(words, source="a.mp4")[0]
+    cue = caption_cues([seg], [0.0])[0]
+    assert [w[0] for w in cue.words] == ["ONE", "TWO", "THREE"]
+    assert cue.words[0][1] == 0.0 and cue.words[-1][2] > 0.8

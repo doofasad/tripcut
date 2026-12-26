@@ -175,6 +175,105 @@ def build_ass(cues: Sequence[Cue], hook: str, hook_end: float, out: Path,
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+GREY_ASS = "&H008C8C8C&"      # dimmed trail
+
+
+def build_ass_trail(cues: Sequence[Cue], hook: str, hook_end: float, out: Path,
+                    w: int = W, h: int = H) -> None:
+    """Word-trail captions: up to three words, spoken ones dimmed, the current one
+    white inside an accent selection box."""
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}",
+        "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: Trail,{CAPTION_FONT},72,{WHITE_ASS},{WHITE_ASS},&H00000000,&H64000000,"
+        "-1,0,0,0,100,100,0,0,1,4,2,2,90,90,330,1",
+        f"Style: Hook,{CAPTION_FONT},86,{WHITE_ASS},{WHITE_ASS},&H00000000,&H64000000,"
+        "-1,0,0,0,100,100,0,0,1,4,2,8,70,70,300,1",
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    if hook:
+        lines.append(
+            f"Dialogue: 0,{_ass_time(0.0)},{_ass_time(hook_end)},Hook,,0,0,0,,"
+            f"{{\\fad(120,150)}}{_ass_escape(hook)}"
+        )
+    for cue in cues:
+        if cue.start < hook_end or not cue.words:
+            continue
+        words = cue.words
+        for j, (_word, w_start, _w_end) in enumerate(words):
+            seg_start = max(w_start, cue.start)
+            seg_end = words[j + 1][1] if j + 1 < len(words) else max(cue.end, seg_start + 0.12)
+            seg_end = max(seg_end, seg_start + 0.10)
+            rendered = []
+            for k, (word, _s, _e) in enumerate(words):
+                clean = _ass_escape(word)
+                if k == j:      # current word: white, sitting in an accent box
+                    rendered.append(f"{{\\c{WHITE_ASS}\\bord16\\3c{ACCENT_ASS}}}{clean}{{\\bord0\\3c&H00000000&}}")
+                else:           # spoken trail (and the words still to come): dimmed
+                    rendered.append(f"{{\\c{GREY_ASS}}}{clean}{{\\c{WHITE_ASS}}}")
+            lines.append(
+                f"Dialogue: 0,{_ass_time(seg_start)},{_ass_time(seg_end)},Trail,,0,0,0,,"
+                + " ".join(rendered)
+            )
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def compare_labels(out: Path, w: int = W, h: int = H, left: str = "RAW", right: str = "AUTO CUT") -> None:
+    """Transparent overlay with the two panel labels and a divider."""
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    from PIL import ImageFont
+
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 34)
+    panel_top = (h - 960) // 2
+    for text, cx in ((left, w // 4), (right, 3 * w // 4)):
+        tw = draw.textlength(text, font=font)
+        draw.text((cx - tw / 2, panel_top - 52), text, font=font, fill=(235, 235, 235, 255))
+    draw.rectangle([w // 2 - 1, panel_top, w // 2 + 1, panel_top + 960], fill=(60, 60, 64, 255))
+    img.save(out, "PNG")
+
+
+def raw_panel(spans: Sequence[tuple], out: Path, work: Path, w: int = 540, h: int = 960) -> float:
+    """The same source spans, uncut: fillers and dead air left in on purpose."""
+    parts = []
+    for i, (src, start, end) in enumerate(spans):
+        part = work / f"raw_{i:02d}.mp4"
+        normalize_video(Path(src), start, end, part, has_audio=True, w=w, h=h)
+        parts.append(part)
+    return concat(parts, out, work)
+
+
+def compose_compare(raw_video: Path, cut_video: Path, labels: Path, out: Path,
+                    w: int = W, h: int = H) -> float:
+    """Raw on the left, auto cut on the right, one vertical video."""
+    raw_dur, cut_dur = _dur(raw_video), _dur(cut_video)
+    total = max(raw_dur, cut_dur)
+    pw, ph = w // 2, 960
+    _run([
+        "-i", str(raw_video), "-i", str(cut_video), "-i", str(labels),
+        "-filter_complex",
+        (
+            f"[0:v]scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph},"
+            f"tpad=stop_mode=clone:stop_duration=30,fps={FPS},setsar=1[r];"
+            f"[1:v]scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph},"
+            f"tpad=stop_mode=clone:stop_duration=30,fps={FPS},setsar=1[c];"
+            f"[r][c]hstack=inputs=2[stack];"
+            f"[stack]pad={w}:{h}:0:{(h - ph) // 2}:black[pad];"
+            f"[pad][2:v]overlay=0:0[vout];"
+            f"[1:a]apad=whole_dur={total:.3f},atrim=0:{total:.3f}[aout]"
+        ),
+        "-map", "[vout]", "-map", "[aout]", "-t", f"{total:.3f}",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out),
+    ])
+    return _dur(out) or total
+
+
 def music_bed(duration: float, out: Path, mood: str = "warm") -> None:
     """Royalty-free pad generated on the spot, so a reel always has a bed.
 

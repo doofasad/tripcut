@@ -177,6 +177,7 @@ class Cue:
     text: str
     emphasis: int = -1    # index of the word to paint in the accent colour
     style: str = "Caption"
+    words: List[tuple] = field(default_factory=list)   # (text, start, end) on the reel timeline
 
 
 def caption_cues(reel: Sequence[Segment], offsets: Sequence[float], words_per_cue: int = 3) -> List[Cue]:
@@ -198,6 +199,14 @@ def caption_cues(reel: Sequence[Segment], offsets: Sequence[float], words_per_cu
                     end=round(seg_start + chunk[-1].end - seg.start, 3),
                     text=" ".join(text_words).upper(),
                     emphasis=emphasis,
+                    words=[
+                        (
+                            w.text.strip().upper(),
+                            round(seg_start + w.start - seg.start, 3),
+                            round(seg_start + w.end - seg.start, 3),
+                        )
+                        for w in chunk
+                    ],
                 )
             )
             i += len(chunk)

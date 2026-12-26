@@ -37,6 +37,19 @@ the last frame cuts back to the first so the reel loops. Captions are uppercase,
 three words per cue, centred, 72px, with one keyword in the accent colour. A
 hook line holds the first two seconds in place of captions, never over them.
 
+## Two output modes
+
+**Word-trail captions** (`--caption-style trail`). One to three words at a time,
+driven by the word timings already in the pipeline: the words already spoken sit
+in grey, the word being spoken is white inside an accent selection box, and the
+line advances word by word. Same single text layer, same 72px centred position.
+
+**Before / after** (`--side-by-side`). Besides the reel, it renders
+`reel_NN_before_after.mp4`: the raw footage on the left exactly as shot (fillers
+and dead air left in), the finished cut on the right, labelled, one vertical
+video. The raw panel covers the same source spans the reel was cut from, so the
+difference on screen is only the edit.
+
 ## Knobs
 
 | flag | meaning |
@@ -48,6 +61,8 @@ hook line holds the first two seconds in place of captions, never over them.
 | `--no-photos` | ignore stills |
 | `--crf 19` | x264 quality, lower is better |
 | `--keep-work` | keep intermediate clips for inspection |
+| `--caption-style trail` | word-trail captions: spoken words dimmed grey, the current word white inside an accent box |
+| `--side-by-side` | also render `reel_NN_before_after.mp4`: the raw span on the left, the auto cut on the right |
 
 ## Honest limits
 
